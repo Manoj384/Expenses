@@ -165,7 +165,7 @@ function buildFundPayload(form, userId, liveNav, currentVal) {
   }
 }
 
-export default function MutualFunds() {
+export default function MutualFunds({ isEmbedded = false }) {
   const { user } = useAuth()
   const [funds, setFunds] = useState(() => {
     checkAndInvalidateMfCache()
@@ -762,7 +762,7 @@ export default function MutualFunds() {
   }, {}))
 
   return (
-    <Layout title="Groww Mutual Funds & Live NAV Hub">
+    <Layout title="Groww Mutual Funds & Live NAV Hub" isEmbedded={isEmbedded}>
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg mb-4" role="alert">
           {error}

@@ -13,10 +13,10 @@ const PALETTE = [
 function INRTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
   return (
-    <div className="bg-white border border-gray-200 rounded-xl shadow-lg p-3 text-xs">
-      <p className="font-semibold text-gray-700 mb-1">{label}</p>
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg p-3 text-xs">
+      <p className="font-semibold text-slate-800 dark:text-slate-100 mb-1">{label}</p>
       {payload.map((p, i) => (
-        <p key={i} style={{ color: p.color }} className="font-medium">
+        <p key={i} style={{ color: p.color }} className="font-medium tabular-nums">
           {p.name}: {formatCurrency(p.value)}
         </p>
       ))}
@@ -26,22 +26,24 @@ function INRTooltip({ active, payload, label }) {
 
 export function IncomeExpenseBarChart({ data }) {
   if (!data || data.length === 0) {
-    return <p className="text-sm text-gray-400 text-center py-8">Not enough data to display this chart.</p>
+    return <p className="text-sm text-slate-400 text-center py-8">Not enough data to display this chart.</p>
   }
 
   return (
-    <ResponsiveContainer width="100%" height={320}>
-      <BarChart data={data} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-        <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748b' }} />
+    <ResponsiveContainer width="100%" height={280}>
+      <BarChart data={data} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" strokeOpacity={0.2} vertical={false} />
+        <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
         <YAxis
           tickFormatter={(v) => `₹${v >= 1000 ? (v / 1000).toFixed(0) + 'K' : v}`}
           tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={false}
+          tickLine={false}
         />
         <Tooltip content={<INRTooltip />} />
         <Legend wrapperStyle={{ fontSize: '12px' }} />
-        <Bar dataKey="income" name="Income" fill="#10b981" radius={[4, 4, 0, 0]} />
-        <Bar dataKey="expense" name="Expense" fill="#ef4444" radius={[4, 4, 0, 0]} />
+        <Bar dataKey="income" name="Income" fill="#10b981" radius={[6, 6, 0, 0]} />
+        <Bar dataKey="expense" name="Expenses" fill="#f43f5e" radius={[6, 6, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
   )

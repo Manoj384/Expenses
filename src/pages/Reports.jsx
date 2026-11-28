@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
@@ -14,13 +15,37 @@ import { lastNMonths, monthLabel } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatCurrency'
 import ShareableMonthlyReportModal from '../components/ShareableMonthlyReportModal'
 import MonthlyReconciliationModal from '../components/MonthlyReconciliationModal'
-import { TrendingUp, TrendingDown, PiggyBank, Tag, Printer, Download, FileSpreadsheet, Share2, Sparkles, Calculator, Scale } from 'lucide-react'
+import { TrendingUp, TrendingDown, PiggyBank, Tag, Printer, Download, FileSpreadsheet, Share2, Sparkles, Calculator, Scale, BarChart2, Compass } from 'lucide-react'
 
+const FinancialPlanningPage = lazy(() => import('./FinancialPlanningPage'))
 
 const PERIOD_OPTIONS = [3, 6, 12]
 
-export default function Reports() {
+const REPORT_TABS = [
+  { id: 'reports', label: 'Analytics & Statements', icon: BarChart2 },
+  { id: 'planning', label: 'Forecasting, Tax & FIRE Lab', icon: Compass },
+]
+
+export default function Reports({ initialTab = 'reports' }) {
   const { user } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const urlTab = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState(
+    urlTab && REPORT_TABS.some((t) => t.id === urlTab) ? urlTab : initialTab
+  )
+
+  useEffect(() => {
+    if (urlTab && REPORT_TABS.some((t) => t.id === urlTab)) {
+      setActiveTab(urlTab)
+    } else if (initialTab) {
+      setActiveTab(initialTab)
+    }
+  }, [urlTab, initialTab])
+
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId)
+    setSearchParams({ tab: tabId }, { replace: true })
+  }
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [period, setPeriod] = useState(6)
@@ -213,7 +238,35 @@ export default function Reports() {
   }
 
   return (
-    <Layout title="Analytics & Visual Reports">
+    <Layout title="Reports & Insights">
+      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        {REPORT_TABS.map((tab) => {
+          const Icon = tab.icon
+          const active = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleSelectTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                active
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.label}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {activeTab === 'planning' ? (
+        <Suspense fallback={<LoadingSpinner text="Loading forecasting & tax lab..." />}>
+          <FinancialPlanningPage isEmbedded />
+        </Suspense>
+      ) : (
+        <>
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg mb-4">
           {error}
@@ -393,6 +446,8 @@ export default function Reports() {
         months={reconMonths}
         monthlyData={reconData}
       />
+        </>
+      )}
     </Layout>
   )
 }

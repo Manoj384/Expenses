@@ -23,11 +23,14 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import { askFinancialAdvisorAi } from '../utils/aiService'
+import { parseProposedTransaction } from '../utils/geminiAiService'
+import { calculateOperatingSummary } from '../utils/financialMathCore'
 import { parseVoiceExpense } from '../utils/voiceNlpParser'
 import { formatCurrency } from '../utils/formatCurrency'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
+import TransactionConfirmationCard from './TransactionConfirmationCard'
 import savedGrowwData from '../data/groww_holdings.json'
 import defaultSips from '../data/default_sips.json'
 
@@ -105,22 +108,22 @@ function calculateForwardSip(monthlyAmt, years) {
 }
 
 const QUICK_PROMPTS = [
-  { label: '⏰ Time & Today Date', prompt: 'What is the current time and today date?' },
-  { label: '🎯 5 Lakh in 4 Years SIP', prompt: 'how much SIP should i need to add to make 5lakh in 4 years' },
-  { label: '📈 Review MF & SIP Health', prompt: 'Review my Mutual Fund portfolio & SIP health' },
-  { label: '🍔 Food Spend this Month', prompt: 'What did I spend on Food this month?' },
-  { label: '📅 Next SIP & Bills Due', prompt: 'When is my next SIP due?' },
-  { label: '💳 Total Outstanding Debts', prompt: 'How much total debt do I owe?' },
-  { label: '😄 Tell Me a Joke', prompt: 'Tell me a joke!' },
+  { label: '🍔 Food Last Month', prompt: 'How much did I spend on food last month?' },
+  { label: '📊 Month Comparison', prompt: 'Compare this month with last month' },
+  { label: '🛍️ Afford ₹15,000?', prompt: 'Can I afford a ₹15,000 purchase this month?' },
+  { label: '💳 Total Debt', prompt: 'Show my total debt' },
+  { label: '🚀 +₹5,000 Extra Loan', prompt: 'If I pay an additional ₹5,000 every month, how much earlier can I close this loan?' },
+  { label: '⛽ Log ₹450 Petrol', prompt: 'I spent ₹450 on petrol today' },
 ]
 
-export default function AiChatbotWidget() {
+export default function AiChatbotWidget({ isEmbedded = false }) {
   const { user } = useAuth()
   const toast = useToast()
   const [isOpen, setIsOpen] = useState(false)
   const [isExpanded, setIsExpanded] = useState(false)
   const [inputMessage, setInputMessage] = useState('')
   const [loading, setLoading] = useState(false)
+  const [savingProposalId, setSavingProposalId] = useState(null)
   const [isListening, setIsListening] = useState(false)
   const [speechSupported, setSpeechSupported] = useState(true)
   const [showSettings, setShowSettings] = useState(false)
@@ -220,30 +223,55 @@ export default function AiChatbotWidget() {
       const now = new Date()
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
       const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10)
+      const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 10)
+      const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().slice(0, 10)
 
-      // 1. Transactions
-      const { data: txns } = await supabase
-        .from('transactions')
-        .select('*')
-        .eq('user_id', user.id)
-        .gte('date', startOfMonth)
-        .lte('date', endOfMonth)
+      // 1. Transactions (This Month + Last Month) & Categories
+      const [{ data: txns }, { data: lastTxns }, { data: cats }] = await Promise.all([
+        supabase
+          .from('transactions')
+          .select('*, categories(name)')
+          .eq('user_id', user.id)
+          .gte('date', startOfMonth)
+          .lte('date', endOfMonth),
+        supabase
+          .from('transactions')
+          .select('*, categories(name)')
+          .eq('user_id', user.id)
+          .gte('date', lastMonthStart)
+          .lte('date', lastMonthEnd),
+        supabase
+          .from('categories')
+          .select('id, name, type')
+          .eq('user_id', user.id),
+      ])
 
-      let income = 0
-      let expense = 0
-      const categorySpend = {}
-      if (txns) {
-        txns.forEach((t) => {
-          const amt = Number(t.amount) || 0
-          if (t.type === 'income') {
-            income += amt
-          } else {
-            expense += amt
-            const cat = t.category || 'Other'
-            categorySpend[cat] = (categorySpend[cat] || 0) + amt
+      const opSummary = calculateOperatingSummary({
+        transactions: txns || [],
+        categories: cats || [],
+      })
+      const lastOpSummary = calculateOperatingSummary({
+        transactions: lastTxns || [],
+        categories: cats || [],
+      })
+
+      const income = opSummary.totalIncome
+      const expense = opSummary.operatingExpenses
+
+      const catNameMap = new Map((cats || []).map((c) => [c.id, c.name]))
+      const buildCatSpend = (list) => {
+        const map = {}
+        ;(list || []).forEach((t) => {
+          if (t.type !== 'income' && t.type !== 'savings' && t.type !== 'transfer' && t.type !== 'investment') {
+            const amt = Number(t.amount) || 0
+            const cat = t.categories?.name || catNameMap.get(t.category_id) || 'Other'
+            map[cat] = (map[cat] || 0) + amt
           }
         })
+        return map
       }
+      const categorySpend = buildCatSpend(txns)
+      const lastMonthCategorySpend = buildCatSpend(lastTxns)
 
       // 2. Debts
       const { data: debts } = await supabase
@@ -300,6 +328,9 @@ export default function AiChatbotWidget() {
       setFinancialContext({
         monthIncome: income,
         monthExpense: expense,
+        lastMonthIncome: lastOpSummary.totalIncome,
+        lastMonthExpense: lastOpSummary.operatingExpenses,
+        lastMonthCategorySpend,
         netSavings,
         savingsRate,
         totalDebt,
@@ -321,10 +352,10 @@ export default function AiChatbotWidget() {
   }, [user])
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen || isEmbedded) {
       loadFinancialContext()
     }
-  }, [isOpen, loadFinancialContext])
+  }, [isOpen, isEmbedded, loadFinancialContext])
 
   const toggleMic = () => {
     if (!speechSupported) {
@@ -344,14 +375,136 @@ export default function AiChatbotWidget() {
     }
   }
 
-  // Handle direct database action commands (e.g. logging transactions into Supabase)
+  // Deterministic, strictly DB-grounded answers for core financial questions
+  const answerGroundedFinanceQuestion = (text, ctx) => {
+    const q = text.toLowerCase().trim()
+
+    // 1. "Show my total debt"
+    if (/(total\s+debt|outstanding\s+debt|my\s+loans?|how\s+much\s+debt)/i.test(q) && !/additional|extra|pay\s+\d/i.test(q)) {
+      const activeLoans = (ctx.debtsList || []).filter((d) => Number(d.outstanding || 0) > 0)
+      if (activeLoans.length === 0) {
+        return '✅ **Debt Summary:** You currently have **₹0** outstanding debt recorded in your database.'
+      }
+      const lines = activeLoans.map(
+        (d) => `• **${d.name || 'Loan'}:** ${formatCurrency(d.outstanding)} (${d.interest_rate || 0}% APR, EMI: ${formatCurrency(d.emi || 0)})`
+      )
+      return `💳 **Your Outstanding Liabilities:**\n\n• **Total Debt:** **${formatCurrency(ctx.totalDebt || 0)}**\n\n${lines.join('\n')}`
+    }
+
+    // 2. "Compare this month with last month"
+    if (/compare.*(this|current)\s+month.*last\s+month|last\s+month\s+vs\s+this\s+month/i.test(q)) {
+      const curInc = ctx.monthIncome || 0
+      const curExp = ctx.monthExpense || 0
+      const lastInc = ctx.lastMonthIncome || 0
+      const lastExp = ctx.lastMonthExpense || 0
+      const expDiff = curExp - lastExp
+      return `📊 **Month-over-Month Comparison (Verified DB Records):**\n\n• **This Month:** Income **${formatCurrency(curInc)}** · Expenses **${formatCurrency(curExp)}**\n• **Last Month:** Income **${formatCurrency(lastInc)}** · Expenses **${formatCurrency(lastExp)}**\n• **Spending Variance:** ${expDiff > 0 ? `+${formatCurrency(expDiff)} higher` : `${formatCurrency(Math.abs(expDiff))} lower`} than last month.`
+    }
+
+    // 3. "How much did I spend on [category] last month?"
+    if (/how\s+much.*spend.*last\s+month|spent\s+on\s+.*last\s+month/i.test(q)) {
+      const catMap = ctx.lastMonthCategorySpend || {}
+      const entries = Object.entries(catMap)
+      if (entries.length === 0) {
+        return 'ℹ️ **Last Month Spending:** Zero operating expense records were found in your database for last month.'
+      }
+      const match = entries.find(([cat]) => q.includes(cat.toLowerCase()))
+      if (match) {
+        return `🧾 **Last Month ${match[0]} Spend:** You spent **${formatCurrency(match[1])}** on **${match[0]}** last month.`
+      }
+      const breakdown = entries
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([cat, amt]) => `• **${cat}:** ${formatCurrency(amt)}`)
+        .join('\n')
+      return `🧾 **Last Month Expense Breakdown (Total: ${formatCurrency(ctx.lastMonthExpense || 0)}):**\n\n${breakdown}`
+    }
+
+    // 4. "Can I afford a ₹X purchase this month?"
+    const affordMatch = q.match(/can\s+i\s+afford\s+(?:a\s+)?(?:₹|rs\.?|inr)?\s*([0-9,]+)/i)
+    if (affordMatch) {
+      const purchaseAmt = parseFloat(affordMatch[1].replace(/,/g, '')) || 0
+      const curSurplus = (ctx.monthIncome || 0) - (ctx.monthExpense || 0)
+      const safetyBuffer = 5000
+      const spendableMargin = curSurplus - safetyBuffer
+      if (ctx.monthIncome === 0 && ctx.monthExpense === 0) {
+        return `ℹ️ **Affordability Check:** No income or expense records are logged for this month yet, so affordability cannot be confirmed from your ledger.`
+      }
+      const canAfford = spendableMargin >= purchaseAmt
+      return `${canAfford ? '✅' : '⚠️'} **Affordability Analysis for ${formatCurrency(purchaseAmt)}:**\n\n• **Current Month Income:** ${formatCurrency(ctx.monthIncome || 0)}\n• **Current Living Spend:** ${formatCurrency(ctx.monthExpense || 0)}\n• **Unspent Surplus:** ${formatCurrency(curSurplus)}\n• **Spendable Margin (after ₹5,000 buffer):** **${formatCurrency(spendableMargin)}**\n\n**Verdict:** ${
+        canAfford
+          ? `Yes — you have ${formatCurrency(spendableMargin - purchaseAmt)} left over after your ₹5,000 safety buffer.`
+          : `Tight budget — this purchase exceeds your safe spendable margin by **${formatCurrency(Math.abs(spendableMargin - purchaseAmt))}**. Consider deferring or adjusting variable spending.`
+      }`
+    }
+
+    // 5. "How much money can I save by [Month/December]?"
+    const saveByMatch = q.match(/save\s+by\s+(january|february|march|april|may|june|july|august|september|october|november|december|year\s*end)/i)
+    if (saveByMatch) {
+      const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+      const targetToken = saveByMatch[1].toLowerCase()
+      const targetIdx = targetToken.includes('year') ? 11 : months.indexOf(targetToken)
+      const curIdx = new Date().getMonth()
+      const monthsRemaining = targetIdx >= curIdx ? (targetIdx - curIdx + 1) : (12 - curIdx + targetIdx + 1)
+      const monthlyRate = Math.max(0, ctx.netSavings || 0)
+      const projectedTotal = monthlyRate * monthsRemaining
+      return `📈 **Projected Savings Forecast:**\n\n• **Current Monthly Net Surplus:** ${formatCurrency(monthlyRate)}/month\n• **Horizon (${monthsRemaining} month${monthsRemaining === 1 ? '' : 's'} including current month):** **${formatCurrency(projectedTotal)}**\n\n*Assumption: Deterministic projection assuming your current income (${formatCurrency(ctx.monthIncome || 0)}) and living expense pace (${formatCurrency(ctx.monthExpense || 0)}) continue steadily.*`
+    }
+
+    // 6. "If I pay an additional ₹X every month, how much earlier can I close this loan?"
+    const extraPayMatch = q.match(/(?:pay|add|additional|extra)\s+(?:of\s+)?(?:₹|rs\.?|inr)?\s*([0-9,]+).*(?:loan|debt|earlier|close|payoff)/i)
+    if (extraPayMatch) {
+      const extraAmt = parseFloat(extraPayMatch[1].replace(/,/g, '')) || 0
+      const activeLoans = (ctx.debtsList || []).filter((d) => Number(d.outstanding || 0) > 0)
+      if (activeLoans.length === 0) {
+        return '✅ **Loan Payoff Check:** You have ₹0 active debt recorded in your database.'
+      }
+      const primaryLoan = [...activeLoans].sort((a, b) => Number(b.outstanding) - Number(a.outstanding))[0]
+      const principal = Number(primaryLoan.outstanding || 0)
+      const apr = Number(primaryLoan.interest_rate || 10)
+      const r = apr / 1200
+      const baseEmi = Number(primaryLoan.emi || Math.max(1000, Math.round(principal * 0.03)))
+
+      const simulateMonths = (monthlyPay) => {
+        if (monthlyPay <= principal * r) return { months: 360, totalInterest: Math.round(principal * r * 360) }
+        let bal = principal
+        let m = 0
+        let totalInt = 0
+        while (bal > 0 && m < 360) {
+          const interest = bal * r
+          totalInt += interest
+          bal = bal + interest - monthlyPay
+          m += 1
+        }
+        return { months: m, totalInterest: Math.round(totalInt) }
+      }
+
+      const baseSim = simulateMonths(baseEmi)
+      const accelSim = simulateMonths(baseEmi + extraAmt)
+      const monthsSaved = Math.max(0, baseSim.months - accelSim.months)
+      const interestSaved = Math.max(0, baseSim.totalInterest - accelSim.totalInterest)
+
+      return `🚀 **Loan Prepayment Simulation (${primaryLoan.name || 'Primary Loan'}):**\n\n• **Current Balance:** ${formatCurrency(principal)} @ ${apr}% APR\n• **Baseline Payoff (${formatCurrency(baseEmi)}/mo):** ${baseSim.months} months\n• **With +${formatCurrency(extraAmt)}/mo (${formatCurrency(baseEmi + extraAmt)}/mo):** **${accelSim.months} months**\n• **Time Saved:** **${monthsSaved} months earlier**\n• **Total Interest Saved:** **${formatCurrency(interestSaved)}**`
+    }
+
+    return null
+  }
+
+  // Prepare proposed transaction or answer grounded questions (NEVER writes to DB without user confirmation)
   const executeDatabaseIntent = async (text) => {
     if (!user || !text) return { handled: false }
+
+    const groundedAnswer = answerGroundedFinanceQuestion(text, financialContext)
+    if (groundedAnswer) {
+      return {
+        handled: true,
+        text: groundedAnswer,
+      }
+    }
 
     const parsed = parseVoiceExpense(text)
     if (parsed && parsed.amount > 0) {
       try {
-        // Fetch categories and payment methods
         const [catsRes, pmsRes] = await Promise.all([
           supabase.from('categories').select('id, name, type').eq('user_id', user.id),
           supabase.from('payment_methods').select('id, name, type').eq('user_id', user.id),
@@ -361,65 +514,118 @@ export default function AiChatbotWidget() {
         const paymentMethods = pmsRes.data || []
         const targetType = parsed.type === 'income' ? 'income' : 'expense'
 
-        let categoryId = null
+        let matchedCat = null
         if (categories.length > 0) {
           const catQuery = (parsed.category || '').toLowerCase().trim()
-          const matched = categories.find((c) =>
+          matchedCat = categories.find((c) =>
             c.name.toLowerCase() === catQuery ||
             c.name.toLowerCase().includes(catQuery) ||
             catQuery.includes(c.name.toLowerCase())
-          )
-          categoryId = matched?.id || categories.find(c => c.type === targetType)?.id || categories[0]?.id || null
+          ) || categories.find((c) => c.type === targetType) || categories[0]
         }
 
-        let paymentMethodId = null
+        let matchedPm = null
         if (paymentMethods.length > 0) {
           const pmQuery = (parsed.paymentMethod || '').toLowerCase().trim()
-          const matched = paymentMethods.find((pm) =>
+          matchedPm = paymentMethods.find((pm) =>
             pm.name.toLowerCase() === pmQuery ||
             pm.name.toLowerCase().includes(pmQuery) ||
             pmQuery.includes(pm.name.toLowerCase()) ||
             pm.type.toLowerCase().includes(pmQuery)
-          )
-          paymentMethodId = matched?.id || paymentMethods[0]?.id || null
+          ) || paymentMethods[0]
         }
 
-        const newTxn = {
-          user_id: user.id,
-          amount: Number(parsed.amount),
+        const draftData = {
           type: targetType,
-          category_id: categoryId,
-          payment_method_id: paymentMethodId,
-          note: parsed.description || 'Voice Logged Expense',
+          amount: Number(parsed.amount),
+          category: matchedCat?.name || parsed.category || 'Uncategorized',
+          category_id: matchedCat?.id || null,
+          paymentMethod: matchedPm?.name || parsed.paymentMethod || 'Default',
+          payment_method_id: matchedPm?.id || null,
+          note: parsed.description || 'AI Suggested Transaction',
           date: parsed.date || new Date().toISOString().slice(0, 10),
         }
 
-        const { data, error } = await supabase
-          .from('transactions')
-          .insert([newTxn])
-          .select()
-
-        if (!error && data && data.length > 0) {
-          await loadFinancialContext()
-          window.dispatchEvent(new CustomEvent('transaction-updated'))
-          return {
-            handled: true,
-            isAction: true,
-            actionType: 'TRANSACTION_CREATED',
-            transaction: {
-              ...data[0],
-              description: parsed.description,
-              category: parsed.category,
-            },
-            text: `✅ **Transaction Logged Successfully!**\n\n• **Amount:** ${formatCurrency(parsed.amount)}\n• **Category:** ${parsed.category}\n• **Type:** ${parsed.type.toUpperCase()}\n• **Payment Method:** ${parsed.paymentMethod}\n• **Description:** ${parsed.description}\n• **Date:** ${parsed.date}`,
-          }
+        return {
+          handled: true,
+          proposal: {
+            action: 'ADD_TRANSACTION',
+            data: draftData,
+          },
+          text: 'I drafted a transaction from your message. Review the details below and click **Confirm & Add Transaction** to save it.',
         }
       } catch (dbErr) {
-        console.warn('Direct txn insert failed:', dbErr)
+        console.warn('Draft transaction prep failed:', dbErr)
       }
     }
 
     return { handled: false }
+  }
+
+  // Commit proposed transaction ONLY after explicit user approval
+  const handleConfirmProposal = async (msgId, proposalData) => {
+    if (!user || !proposalData) return
+    setSavingProposalId(msgId)
+    try {
+      let categoryId = proposalData.category_id || null
+      let paymentMethodId = proposalData.payment_method_id || null
+
+      if (!categoryId && proposalData.category) {
+        const { data: cats } = await supabase.from('categories').select('id, name, type').eq('user_id', user.id)
+        const catQ = proposalData.category.toLowerCase()
+        const found = (cats || []).find((c) => c.name.toLowerCase().includes(catQ) || catQ.includes(c.name.toLowerCase()))
+        categoryId = found?.id || cats?.[0]?.id || null
+      }
+
+      if (!paymentMethodId) {
+        const { data: pms } = await supabase.from('payment_methods').select('id').eq('user_id', user.id).limit(1)
+        paymentMethodId = pms?.[0]?.id || null
+      }
+
+      const newTxn = {
+        user_id: user.id,
+        amount: Number(proposalData.amount),
+        type: proposalData.type === 'income' ? 'income' : 'expense',
+        category_id: categoryId,
+        payment_method_id: paymentMethodId,
+        note: proposalData.note || 'AI Confirmed Transaction',
+        date: proposalData.date || new Date().toISOString().slice(0, 10),
+      }
+
+      const { data, error } = await supabase.from('transactions').insert([newTxn]).select()
+      if (error) throw error
+
+      await loadFinancialContext()
+      window.dispatchEvent(new CustomEvent('transaction-updated'))
+      toast.success('Transaction saved to ledger!')
+
+      setChatHistory((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                proposalConfirmed: true,
+                isAction: true,
+                transaction: {
+                  ...(data?.[0] || newTxn),
+                  description: proposalData.note,
+                  category: proposalData.category || 'Uncategorized',
+                },
+              }
+            : m
+        )
+      )
+    } catch (err) {
+      toast.error(err?.message || 'Failed to save transaction.')
+    } finally {
+      setSavingProposalId(null)
+    }
+  }
+
+  const handleDismissProposal = (msgId) => {
+    setChatHistory((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, proposalDismissed: true } : m))
+    )
   }
 
   const handleSendMessage = async (customPrompt) => {
@@ -439,15 +645,14 @@ export default function AiChatbotWidget() {
     setLoading(true)
 
     try {
-      // Step 1: Check for direct action execution or structured database answers
+      // Step 1: Check for draft transaction proposal (requires confirmation)
       const dbResult = await executeDatabaseIntent(queryText)
       if (dbResult.handled) {
         const aiMessage = {
           id: (Date.now() + 1).toString(),
           sender: 'ai',
           text: dbResult.text,
-          isAction: dbResult.isAction,
-          transaction: dbResult.transaction,
+          proposal: dbResult.proposal,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         }
         setChatHistory((prev) => [...prev, aiMessage])
@@ -455,17 +660,23 @@ export default function AiChatbotWidget() {
         return
       }
 
-      // Step 2: Query Gemini AI Advisor with full financial context
+      // Step 2: Query AI Advisor with strictly grounded financial context
       const aiResponse = await askFinancialAdvisorAi(
         queryText,
         financialContext,
         chatHistory
       )
 
+      const parsedProposal = parseProposedTransaction(aiResponse || '')
+      const cleanText = (aiResponse || '')
+        .replace(/ACTION:\s*ADD_TRANSACTION\s*\{[\s\S]*?\}/i, '')
+        .trim()
+
       const aiMessage = {
         id: (Date.now() + 1).toString(),
         sender: 'ai',
-        text: aiResponse || 'I could not process that request. Please try again.',
+        text: cleanText || 'Please review the proposed transaction below.',
+        proposal: parsedProposal || null,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       }
 
@@ -498,32 +709,38 @@ export default function AiChatbotWidget() {
     localStorage.removeItem('ft_ai_chat_history')
   }
 
+  const shouldRender = isEmbedded || isOpen
+
   return (
     <>
-      {/* Floating Chatbot Window (Triggered from Plus Menu, BottomNav & Shortcuts) */}
-      {isOpen && (
+      {/* Grounded AI Financial Assistant (Embedded inline or Floating Widget) */}
+      {shouldRender && (
         <div
-          className={`fixed z-50 transition-all duration-300 flex flex-col bg-white dark:bg-slate-900 shadow-2xl border border-gray-200 dark:border-slate-800 overflow-hidden ${
-            isExpanded
-              ? 'inset-2 sm:inset-6 md:inset-10 rounded-2xl'
-              : 'bottom-2 sm:bottom-6 right-2 sm:right-6 w-[calc(100vw-1rem)] sm:w-[420px] md:w-[460px] h-[580px] max-h-[88vh] rounded-2xl'
-          }`}
+          className={
+            isEmbedded
+              ? 'flex flex-col bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden h-[560px]'
+              : `fixed z-50 transition-all duration-300 flex flex-col bg-white dark:bg-slate-900 shadow-2xl border border-gray-200 dark:border-slate-800 overflow-hidden ${
+                  isExpanded
+                    ? 'inset-2 sm:inset-6 md:inset-10 rounded-2xl'
+                    : 'bottom-2 sm:bottom-6 right-2 sm:right-6 w-[calc(100vw-1rem)] sm:w-[420px] md:w-[460px] h-[580px] max-h-[88vh] rounded-2xl'
+                }`
+          }
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 px-4 py-3 text-white flex items-center justify-between flex-shrink-0">
+          <div className="bg-slate-900 dark:bg-slate-800 px-4 py-3 text-white flex items-center justify-between flex-shrink-0 border-b border-slate-800">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="p-1.5 rounded-xl bg-white/20 backdrop-blur-md">
-                <Bot className="h-5 w-5 text-amber-300" />
+              <div className="p-1.5 rounded-xl bg-blue-600">
+                <Bot className="h-4 w-4 text-white" />
               </div>
               <div className="min-w-0">
                 <h3 className="text-sm font-bold truncate flex items-center gap-1.5">
-                  AI Copilot & Alexa Assistant
-                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-400/20 text-amber-200 font-semibold border border-amber-300/30">
-                    Live
+                  AI Financial Assistant
+                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">
+                    Grounded
                   </span>
                 </h3>
-                <p className="text-[10px] text-white/80 truncate">
-                  Voice Logging, Live Wealth & General Assistant
+                <p className="text-[10px] text-slate-300 truncate">
+                  Natural language entry, spending analysis &amp; forecasting
                 </p>
               </div>
             </div>
@@ -531,25 +748,29 @@ export default function AiChatbotWidget() {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setShowSettings(!showSettings)}
-                className={`p-1.5 rounded-lg hover:bg-white/20 transition-colors ${showSettings ? 'bg-white/30 text-amber-200' : 'text-white/80'}`}
-                title="Copilot settings"
+                className={`p-1.5 rounded-lg hover:bg-white/10 transition-colors ${showSettings ? 'bg-white/20 text-amber-300' : 'text-slate-300'}`}
+                title="Clear / Settings"
               >
                 <Settings className="h-4 w-4" />
               </button>
-              <button
-                onClick={() => setIsExpanded(!isExpanded)}
-                className="hidden sm:flex p-1.5 rounded-lg text-white/80 hover:bg-white/20 transition-colors"
-                title={isExpanded ? 'Minimize Window' : 'Expand Window'}
-              >
-                {isExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
-              <button
-                onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-lg text-white/80 hover:bg-white/20 hover:text-white transition-colors"
-                title="Close Chat"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              {!isEmbedded && (
+                <>
+                  <button
+                    onClick={() => setIsExpanded(!isExpanded)}
+                    className="hidden sm:flex p-1.5 rounded-lg text-slate-300 hover:bg-white/10 transition-colors"
+                    title={isExpanded ? 'Minimize Window' : 'Expand Window'}
+                  >
+                    {isExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  </button>
+                  <button
+                    onClick={() => setIsOpen(false)}
+                    className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+                    title="Close Chat"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -616,19 +837,35 @@ export default function AiChatbotWidget() {
                     })}
                   </div>
 
-                  {/* Interactive Action Card if a transaction was logged */}
+                  {/* Two-Step Confirmation Card for AI Proposed Transactions */}
+                  {msg.proposal && !msg.proposalConfirmed && !msg.proposalDismissed && (
+                    <TransactionConfirmationCard
+                      proposal={msg.proposal}
+                      onConfirm={(data) => handleConfirmProposal(msg.id, data)}
+                      onCancel={() => handleDismissProposal(msg.id)}
+                      loading={savingProposalId === msg.id}
+                    />
+                  )}
+
+                  {msg.proposalDismissed && (
+                    <div className="mt-2 text-[11px] text-slate-400 italic">
+                      Draft cancelled — nothing was saved to database.
+                    </div>
+                  )}
+
+                  {/* Interactive Action Card after confirmation & save */}
                   {msg.isAction && msg.transaction && (
-                    <div className="mt-2.5 p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 flex items-center justify-between">
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between">
                       <div>
-                        <div className="font-bold text-[11px] text-blue-900 dark:text-blue-200">
+                        <div className="font-bold text-[11px] text-emerald-900 dark:text-emerald-200">
                           {msg.transaction.description}
                         </div>
-                        <div className="text-[10px] text-blue-700 dark:text-blue-300">
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-300">
                           {formatCurrency(msg.transaction.amount)} • {msg.transaction.category}
                         </div>
                       </div>
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-blue-600 text-white">
-                        Logged
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-600 text-white">
+                        Confirmed & Saved
                       </span>
                     </div>
                   )}

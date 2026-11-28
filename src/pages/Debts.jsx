@@ -126,7 +126,7 @@ function buildDebtPayload(form, userId) {
   }
 }
 
-export default function Debts() {
+export default function Debts({ isEmbedded = false }) {
   const { user } = useAuth()
   const { success: toastSuccess, error: toastError } = useToast()
   const [debts, setDebts] = useState([])
@@ -608,7 +608,7 @@ export default function Debts() {
   const clearedCount = debts.filter((d) => d.status === 'cleared' || Number(d.outstanding) <= 0).length
 
   return (
-    <Layout title="Debts, Borrowings & Loans Tracker">
+    <Layout title="Debts, Borrowings & Loans Tracker" isEmbedded={isEmbedded}>
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-xs px-4 py-3 rounded-lg mb-4">
           {error}

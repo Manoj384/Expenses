@@ -3,8 +3,13 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { today, currentTime } from '../utils/dateUtils'
 import { Paperclip, FileText, Image as ImageIcon, X, UploadCloud, Camera, Sparkles, Clock, AlertTriangle } from 'lucide-react'
-import AiReceiptScannerModal from './AiReceiptScannerModal'
+import ReceiptScannerModal from './ReceiptScannerModal'
 import { hapticSuccess } from '../utils/haptics'
+import { guessCategory } from '../utils/statementParser'
+import { enqueueOfflineMutation } from '../utils/offlineSyncQueue'
+import { recordTransactionAudit } from '../utils/txAuditLog'
+
+const DRAFT_STORAGE_KEY = 'ft_tx_form_draft_v1'
 
 const TRANSACTION_TYPES = [
   { value: 'expense', label: 'Expense' },
@@ -16,6 +21,7 @@ const TRANSACTION_TYPES = [
 export default function TransactionForm({ onSuccess, onCancel, editData = null }) {
   const { user } = useAuth()
   const fileInputRef = useRef(null)
+  const submittingRef = useRef(false)
   const [categories, setCategories] = useState([])
   const [paymentMethods, setPaymentMethods] = useState([])
   const [loadingCats, setLoadingCats] = useState(false)
@@ -59,35 +65,73 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
     return editData.note
   })()
 
-  const [form, setForm] = useState({
-    type:              effectiveInitialType,
-    amount:            editData?.amount            ?? '',
-    category_id:       editData?.category_id       ?? '',
-    payment_method_id: editData?.payment_method_id ?? '',
-    note:              cleanInitialNote,
-    date:              editData?.date              ?? today(),
-    time:              initialTime,
+  const [form, setForm] = useState(() => {
+    if (!editData) {
+      try {
+        const savedDraft = sessionStorage.getItem(DRAFT_STORAGE_KEY)
+        if (savedDraft) {
+          const parsed = JSON.parse(savedDraft)
+          if (parsed && typeof parsed === 'object' && (parsed.amount || parsed.note)) {
+            return {
+              type: parsed.type || 'expense',
+              amount: parsed.amount || '',
+              category_id: parsed.category_id || '',
+              payment_method_id: parsed.payment_method_id || '',
+              note: parsed.note || '',
+              date: parsed.date || today(),
+              time: parsed.time || currentTime(),
+            }
+          }
+        }
+      } catch {}
+    }
+    return {
+      type:              effectiveInitialType,
+      amount:            editData?.amount            ?? '',
+      category_id:       editData?.category_id       ?? '',
+      payment_method_id: editData?.payment_method_id ?? '',
+      note:              cleanInitialNote,
+      date:              editData?.date              ?? today(),
+      time:              initialTime,
+    }
   })
+
+  // Auto-save form draft during new entry so browser refresh doesn't discard data
+  useEffect(() => {
+    if (editData) return
+    try {
+      if (form.amount || form.note) {
+        sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(form))
+      }
+    } catch {}
+  }, [form, editData])
 
   const [file, setFile] = useState(null)
   const [fileName, setFileName] = useState(editData?.receipt_url ? 'Attached Document' : '')
   const [previewUrl, setPreviewUrl] = useState(editData?.receipt_url ?? '')
 
-  // Load categories and payment methods
-  useEffect(() => {
+  const [showQuickCat, setShowQuickCat] = useState(false)
+  const [quickCatName, setQuickCatName] = useState('')
+  const [addingQuickCat, setAddingQuickCat] = useState(false)
+
+  // Load categories (include expense, sip, and debt types for outflows/savings) and payment methods
+  const loadCats = async () => {
     if (!user) return
-    const catType = form.type === 'income' ? 'income' : 'expense'
     setLoadingCats(true)
-    supabase
+    const allowedTypes = form.type === 'income' ? ['income'] : ['expense', 'sip', 'debt']
+    const { data } = await supabase
       .from('categories')
-      .select('id, name')
+      .select('id, name, type')
       .eq('user_id', user.id)
-      .eq('type', catType)
+      .in('type', allowedTypes)
       .order('name')
-      .then(({ data }) => {
-        setCategories(data || [])
-        setLoadingCats(false)
-      })
+    setCategories(data || [])
+    setLoadingCats(false)
+  }
+
+  useEffect(() => {
+    loadCats()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, form.type])
 
   useEffect(() => {
@@ -107,11 +151,26 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
 
   const handleChange = (e) => {
     const { name, value } = e.target
-    setForm((prev) => ({
-      ...prev,
-      [name]: value,
-      ...(name === 'type' && ((value === 'income') !== (prev.type === 'income')) ? { category_id: '' } : {}),
-    }))
+    setForm((prev) => {
+      let nextCatId = prev.category_id
+      if (name === 'note' && !prev.category_id && value && value.trim().length >= 3 && categories.length > 0) {
+        const guessed = guessCategory(value)
+        if (guessed?.category) {
+          const match = categories.find((c) =>
+            c.name.toLowerCase().includes(guessed.category.toLowerCase()) ||
+            guessed.category.toLowerCase().includes(c.name.toLowerCase())
+          )
+          if (match) nextCatId = match.id
+        }
+      }
+
+      return {
+        ...prev,
+        [name]: value,
+        category_id: nextCatId,
+        ...(name === 'type' && ((value === 'income') !== (prev.type === 'income')) ? { category_id: '' } : {}),
+      }
+    })
   }
 
   // Inline duplicate transaction check before submission
@@ -218,6 +277,9 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    // Scenario 1: Synchronous mutex lock against rapid double-clicks
+    if (submittingRef.current || saving) return
+
     setError('')
     const err = validate()
     if (err) {
@@ -225,8 +287,60 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
       return
     }
 
+    submittingRef.current = true
     setSaving(true)
     try {
+      const finalTime = form.time || currentTime()
+      const combinedDateTime = new Date(`${form.date}T${finalTime}:00`).toISOString()
+
+      // Scenario 2: If browser is offline during save, queue locally without losing data
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && !editData?.id) {
+        const queued = await enqueueOfflineMutation({
+          type: 'insert',
+          table: 'transactions',
+          payload: {
+            user_id: user?.id,
+            type: form.type,
+            amount: Number(form.amount),
+            category_id: form.category_id || null,
+            payment_method_id: form.payment_method_id || null,
+            note: form.note.trim() || null,
+            date: form.date,
+            created_at: combinedDateTime,
+          },
+        })
+        if (queued) {
+          try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
+          window.dispatchEvent(new CustomEvent('transaction-updated'))
+          hapticSuccess()
+          onSuccess()
+          return
+        }
+      }
+
+      // Scenario 5: Optimistic concurrency guard before mutating an existing record
+      if (editData?.id && user) {
+        const { data: freshRow, error: fetchErr } = await supabase
+          .from('transactions')
+          .select('id, amount, date, type, note')
+          .eq('id', editData.id)
+          .eq('user_id', user.id)
+          .maybeSingle()
+
+        if (!fetchErr && !freshRow) {
+          throw new Error('Concurrency conflict: This transaction was deleted in another tab or session.')
+        }
+        if (freshRow) {
+          const changedRemotely =
+            Number(freshRow.amount) !== Number(editData.amount) ||
+            String(freshRow.date) !== String(editData.date) ||
+            String(freshRow.note || '') !== String(editData.note || '')
+          if (changedRemotely) {
+            throw new Error('Concurrency conflict: This record was modified in another tab while you were editing. Refresh before saving.')
+          }
+        }
+      }
+
       let finalReceiptUrl = previewUrl
 
       // Upload to Supabase Storage if file is attached
@@ -247,9 +361,6 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
         }
       }
 
-      const finalTime = form.time || currentTime()
-      const combinedDateTime = new Date(`${form.date}T${finalTime}:00`).toISOString()
-
       const fullPayload = {
         user_id:           user.id,
         type:              form.type,
@@ -263,7 +374,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
       }
 
       let res = editData?.id
-        ? await supabase.from('transactions').update(fullPayload).eq('id', editData.id)
+        ? await supabase.from('transactions').update(fullPayload).eq('id', editData.id).eq('user_id', user.id)
         : await supabase.from('transactions').insert(fullPayload).select()
 
       // Fallback if DB check constraint rejects type 'savings'
@@ -278,7 +389,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
             note: fallbackNote,
           }
           res = editData?.id
-            ? await supabase.from('transactions').update(fallbackPayload).eq('id', editData.id)
+            ? await supabase.from('transactions').update(fallbackPayload).eq('id', editData.id).eq('user_id', user.id)
             : await supabase.from('transactions').insert(fallbackPayload).select()
 
           if (!res.error) {
@@ -303,7 +414,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
         }
 
         res = editData?.id
-          ? await supabase.from('transactions').update(basicPayload).eq('id', editData.id)
+          ? await supabase.from('transactions').update(basicPayload).eq('id', editData.id).eq('user_id', user.id)
           : await supabase.from('transactions').insert(basicPayload).select()
 
         if (res.error && (res.error.code === '23514' || res.error.message?.includes('check constraint') || res.error.message?.includes('transactions_type_check'))) {
@@ -312,7 +423,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
               ? (form.note.includes('[Savings]') ? form.note.trim() : `[Savings] ${form.note.trim()}`)
               : '[Savings]'
             res = editData?.id
-              ? await supabase.from('transactions').update({ ...basicPayload, type: 'expense', note: fallbackNote }).eq('id', editData.id)
+              ? await supabase.from('transactions').update({ ...basicPayload, type: 'expense', note: fallbackNote }).eq('id', editData.id).eq('user_id', user.id)
               : await supabase.from('transactions').insert({ ...basicPayload, type: 'expense', note: fallbackNote }).select()
 
             if (!res.error) {
@@ -340,14 +451,48 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
             localStorage.setItem(`ft_receipt_${savedId}`, finalReceiptUrl)
           }
         } catch {}
+
+        // Immutable Audit Log Entry
+        recordTransactionAudit({
+          userId: user?.id,
+          transactionId: savedId,
+          action: editData?.id ? 'UPDATED' : 'CREATED',
+          before: editData || null,
+          after: fullPayload,
+        })
       }
 
+      try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
       window.dispatchEvent(new CustomEvent('transaction-updated'))
       hapticSuccess()
       onSuccess()
     } catch (err) {
-      setError(err?.message || 'Unable to save transaction. Please try again.')
+      const msg = err?.message || 'Unable to save transaction. Your entered data has been preserved.'
+      // Network failure fallback queue for new transactions
+      if (!editData?.id && /failed to fetch|network|offline/i.test(msg) && user) {
+        const queued = await enqueueOfflineMutation({
+          type: 'insert',
+          table: 'transactions',
+          payload: {
+            user_id: user.id,
+            type: form.type,
+            amount: Number(form.amount),
+            category_id: form.category_id || null,
+            payment_method_id: form.payment_method_id || null,
+            note: form.note.trim() || null,
+            date: form.date,
+          },
+        })
+        if (queued) {
+          try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
+          window.dispatchEvent(new CustomEvent('transaction-updated'))
+          onSuccess()
+          return
+        }
+      }
+      setError(msg)
     } finally {
+      submittingRef.current = false
       setSaving(false)
     }
   }
@@ -394,13 +539,65 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
 
       {/* Category */}
       <div>
-        <label className="label" htmlFor="category_id">
-          Category {loadingCats && <span className="text-gray-400 text-xs ml-1">Loading...</span>}
-        </label>
+        <div className="flex items-center justify-between mb-1">
+          <label className="label mb-0" htmlFor="category_id">
+            Category {loadingCats && <span className="text-gray-400 text-xs ml-1">Loading...</span>}
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowQuickCat((p) => !p)}
+            className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            {showQuickCat ? 'Cancel' : '+ New Category'}
+          </button>
+        </div>
+
+        {showQuickCat && (
+          <div className="flex gap-2 mb-2">
+            <input
+              type="text"
+              value={quickCatName}
+              onChange={(e) => setQuickCatName(e.target.value)}
+              placeholder="New category name (e.g. Pet Care)"
+              className="input-field text-xs py-1.5 px-2.5 flex-1"
+              maxLength={60}
+            />
+            <button
+              type="button"
+              disabled={addingQuickCat || !quickCatName.trim()}
+              onClick={async () => {
+                if (!user || !quickCatName.trim()) return
+                setAddingQuickCat(true)
+                const catType = form.type === 'income' ? 'income' : 'expense'
+                try {
+                  const { data, error: cErr } = await supabase
+                    .from('categories')
+                    .insert({ user_id: user.id, name: quickCatName.trim(), type: catType })
+                    .select('id, name, type')
+                    .single()
+                  if (!cErr && data) {
+                    await loadCats()
+                    setForm((prev) => ({ ...prev, category_id: data.id }))
+                    setQuickCatName('')
+                    setShowQuickCat(false)
+                  }
+                } finally {
+                  setAddingQuickCat(false)
+                }
+              }}
+              className="btn-primary text-xs py-1.5 px-3 whitespace-nowrap"
+            >
+              {addingQuickCat ? 'Adding...' : 'Add'}
+            </button>
+          </div>
+        )}
+
         <select id="category_id" name="category_id" className="input-field" value={form.category_id} onChange={handleChange}>
           <option value="">— Select Category (Optional) —</option>
           {categories.map((c) => (
-            <option key={c.id} value={c.id}>{c.name}</option>
+            <option key={c.id} value={c.id}>
+              {c.name}{c.type && c.type !== 'expense' && c.type !== 'income' ? ` (${c.type.toUpperCase()})` : ''}
+            </option>
           ))}
         </select>
       </div>
@@ -545,13 +742,23 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
           {saving ? 'Saving...' : editData ? 'Update Transaction' : 'Add Transaction'}
         </button>
         {onCancel && (
-          <button type="button" className="btn-secondary py-2.5" onClick={onCancel} disabled={saving}>
+          <button
+            type="button"
+            className="btn-secondary py-2.5"
+            onClick={() => {
+              if (!editData) {
+                try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
+              }
+              onCancel()
+            }}
+            disabled={saving}
+          >
             Cancel
           </button>
         )}
       </div>
 
-      <AiReceiptScannerModal
+      <ReceiptScannerModal
         isOpen={showAiScanner}
         onClose={() => setShowAiScanner(false)}
         onApplyExtracted={handleApplyExtracted}

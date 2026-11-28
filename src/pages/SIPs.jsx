@@ -197,7 +197,7 @@ async function creditUnitsToPortfolio({
   return updatedList
 }
 
-export default function SIPs() {
+export default function SIPs({ isEmbedded = false }) {
   const { user } = useAuth()
   const [sips, setSips] = useState([])
   const [mutualFunds, setMutualFunds] = useState(() => {
@@ -1140,7 +1140,7 @@ export default function SIPs() {
   const displayMutualFunds = mutualFunds.length > 0 ? mutualFunds : savedGrowwData
 
   return (
-    <Layout title="SIP Investments & Groww Mutual Fund Links">
+    <Layout title="SIP Investments & Groww Mutual Fund Links" isEmbedded={isEmbedded}>
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg mb-4" role="alert">
           {error}

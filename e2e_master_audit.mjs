@@ -50,6 +50,11 @@ import { generateAutoPilotDigest } from './src/utils/autoPilotDigest.js'
 import { processVoiceAssistantQuery } from './src/utils/voiceAssistantEngine.js'
 import { isWakeWordPresent, extractCommandAfterWakeWord } from './src/utils/wakeWordDetector.js'
 import { backgroundAiWorker } from './src/utils/backgroundAiWorker.js'
+import { calculateOperatingSummary, calculateTrueNetWorth } from './src/utils/financialMathCore.js'
+import { buildSystemPrompt, parseProposedTransaction } from './src/utils/geminiAiService.js'
+import { calculateBurnVelocity, calculateEnvelopeSummary } from './src/utils/budgetVelocityEngine.js'
+import { reconcileTransactions, encryptBackupData, decryptBackupData } from './src/utils/backupRestoreEngine.js'
+import { detectRecurringPatterns } from './src/utils/txAuditLog.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -139,9 +144,10 @@ console.log('===================================================================
 // =============================================================================
 console.log('▶ [SECTION 1] Application Architecture & Source Integrity Audit')
 
-test('SEC-01-01', 'Verify all 18 Core Pages exist and export valid React components', () => {
+test('SEC-01-01', 'Verify all Core & Consolidated Hub Pages exist and export valid React components', () => {
   const pages = [
-    'Dashboard.jsx', 'Transactions.jsx', 'PastExpenses.jsx', 'Budgets.jsx',
+    'Dashboard.jsx', 'Transactions.jsx', 'PlanningPage.jsx', 'InvestmentsPage.jsx',
+    'SettingsPage.jsx', 'PastExpenses.jsx', 'Budgets.jsx',
     'Goals.jsx', 'Debts.jsx', 'SIPs.jsx', 'MutualFunds.jsx', 'NetWorth.jsx',
     'BillReminders.jsx', 'Reminders.jsx', 'Reports.jsx', 'Statements.jsx',
     'Splitwise.jsx', 'Login.jsx', 'Signup.jsx', 'AiCopilotPage.jsx', 'FinancialPlanningPage.jsx'
@@ -157,7 +163,7 @@ test('SEC-01-01', 'Verify all 18 Core Pages exist and export valid React compone
 test('SEC-01-02', 'Verify all Core Modal & Utility Components exist and are free of unresolved references', () => {
   const components = [
     'TelegramWhatsAppBotModal.jsx', 'BiometricAppLockOverlay.jsx', 'DebtPayoffOptimizerModal.jsx',
-    'FireSimulatorModal.jsx', 'SubscriptionLeakModal.jsx', 'QuickAddFAB.jsx',
+    'FireSimulatorModal.jsx', 'SubscriptionGhostHunterModal.jsx', 'ReceiptScannerModal.jsx',
     'AiChatbotWidget.jsx', 'KeyboardShortcutsModal.jsx', 'SplitBillModal.jsx',
     'StatementImportModal.jsx', 'SmsUpiParserModal.jsx', 'Sidebar.jsx', 'BottomNav.jsx', 'Layout.jsx'
   ]
@@ -1056,6 +1062,330 @@ test('SEC-27-03', 'Recurring Reminder date advancement engine correctly advances
   expect(advanceDate('2026-10-15', 'weekly')).toBe('2026-10-22')
   expect(advanceDate('2026-10-15', 'monthly')).toBe('2026-11-15')
   expect(advanceDate('2026-10-15', 'yearly')).toBe('2027-10-15')
+})
+
+// =============================================================================
+// SECTION 28: Centralized Financial Math & Double-Counting Elimination
+// =============================================================================
+console.log('\n▶ [SECTION 28] Centralized Financial Math & Double-Counting Elimination')
+
+test('SEC-28-01', 'calculateOperatingSummary cleanly isolates operating expenses from capital movements (SIPs and debt repayments)', () => {
+  const sampleCategories = [
+    { id: 'cat-groceries', name: 'Groceries', type: 'expense' },
+    { id: 'cat-salary', name: 'Salary', type: 'income' },
+    { id: 'cat-debt', name: 'Home Loan', type: 'debt' },
+    { id: 'cat-sip', name: 'Nifty 50 Index', type: 'sip' }
+  ]
+
+  const sampleTransactions = [
+    { amount: 100000, type: 'income', category_id: 'cat-salary', note: 'Monthly Salary' },
+    { amount: 30000, type: 'expense', category_id: 'cat-groceries', note: 'Monthly Groceries' },
+    { amount: 20000, type: 'expense', category_id: 'cat-debt', note: 'Home Loan EMI payment' }, // category type is debt -> capital movement
+    { amount: 15000, type: 'investment', category_id: 'cat-sip', note: 'SIP Auto Debit' }, // type is investment -> capital movement
+    { amount: 5000, type: 'transfer', category_id: null, note: 'Transfer to Savings Account' } // type is transfer -> capital movement
+  ]
+
+  const summary = calculateOperatingSummary({
+    transactions: sampleTransactions,
+    categories: sampleCategories
+  })
+
+  // Operating Income = 100,000
+  expect(summary.totalIncome).toBe(100000)
+  // Operating Expenses = ONLY Groceries (30,000). NOT Home loan EMI (20,000) or SIP (15,000)
+  expect(summary.operatingExpenses).toBe(30000)
+  // Capital Transfers = 20,000 (debt) + 15,000 (investment) + 5,000 (transfer) = 40,000
+  expect(summary.capitalTransfers).toBe(40000)
+  // Net Savings = Total Income (100,000) - Operating Expenses (30,000) = 70,000
+  expect(summary.netSavings).toBe(70000)
+  // Savings Rate = (70,000 / 100,000) * 100 = 70%
+  expect(summary.savingsRate).toBe(70)
+})
+
+test('SEC-28-02', 'calculateTrueNetWorth computes total assets minus total liabilities accurately', () => {
+  const result = calculateTrueNetWorth({
+    cashBalance: 150000,
+    mutualFundsValue: 850000,
+    debtsOutstanding: 400000,
+    customAssets: 200000
+  })
+
+  // Total Assets = 150,000 + 850,000 + 200,000 = 1,200,000
+  expect(result.totalAssets).toBe(1200000)
+  // Total Liabilities = 400,000
+  expect(result.totalLiabilities).toBe(400000)
+  // Net Worth = 1,200,000 - 400,000 = 800,000
+  expect(result.netWorth).toBe(800000)
+})
+
+// =============================================================================
+// SECTION 29: Unified 6-Section + Settings Cockpit Navigation Architecture
+// =============================================================================
+console.log('\n▶ [SECTION 29] Unified 6-Section + Settings Cockpit Navigation')
+
+test('SEC-29-01', 'Central navigation.js defines 6 primary sections + Settings shared by Sidebar and BottomNav', () => {
+  const navCode = fs.readFileSync(path.join(__dirname, 'src/config/navigation.js'), 'utf-8')
+  expect(navCode.includes("id: 'overview'")).toBe(true)
+  expect(navCode.includes("id: 'transactions'")).toBe(true)
+  expect(navCode.includes("id: 'planning'")).toBe(true)
+  expect(navCode.includes("id: 'investments'")).toBe(true)
+  expect(navCode.includes("id: 'reports'")).toBe(true)
+  expect(navCode.includes("id: 'ai-assistant'")).toBe(true)
+  expect(navCode.includes("id: 'settings'")).toBe(true)
+
+  const sidebarCode = fs.readFileSync(path.join(__dirname, 'src/components/Sidebar.jsx'), 'utf-8')
+  const bottomNavCode = fs.readFileSync(path.join(__dirname, 'src/components/BottomNav.jsx'), 'utf-8')
+  expect(sidebarCode.includes("from '../config/navigation'")).toBe(true)
+  expect(bottomNavCode.includes("from '../config/navigation'")).toBe(true)
+})
+
+// =============================================================================
+// SECTION 30: Transaction Intelligence & Category Inference
+// =============================================================================
+console.log('\n▶ [SECTION 30] Transaction Intelligence & Category Inference')
+
+test('SEC-30-01', 'guessCategory correctly identifies categories for dining, travel, utilities and salary', () => {
+  expect(guessCategory('Swiggy order #12345').category).toBe('Food & Dining')
+  expect(guessCategory('Uber ride to airport').category).toBe('Travel')
+  expect(guessCategory('Bescom monthly electric bill').category).toBe('Utilities')
+  expect(guessCategory('Monthly Salary credited').category).toBe('Salary / Income')
+  expect(guessCategory('Monthly Salary credited').type).toBe('income')
+})
+
+// =============================================================================
+// SECTION 31: Grounded AI Copilot & Two-Step Confirmation
+// =============================================================================
+console.log('\n▶ [SECTION 31] Grounded AI Copilot & Two-Step Confirmation')
+
+test('SEC-31-01', 'buildSystemPrompt formats live telemetry without synthetic defaults and preserves null states', () => {
+  const promptEmpty = buildSystemPrompt({})
+  expect(promptEmpty.includes('Net Worth: Not recorded yet')).toBe(true)
+  expect(promptEmpty.includes('Monthly Take-Home Income: Not recorded yet')).toBe(true)
+
+  const promptWithData = buildSystemPrompt({
+    netWorth: 2500000,
+    monthlyIncome: 120000,
+    monthlyExpense: 45000,
+  })
+  expect(promptWithData.includes('Net Worth: ₹25,00,000')).toBe(true)
+  expect(promptWithData.includes('Monthly Take-Home Income: ₹1,20,000')).toBe(true)
+  expect(promptWithData.includes('This Month\'s Expenses: ₹45,000')).toBe(true)
+})
+
+test('SEC-31-02', 'parseProposedTransaction correctly extracts action proposal from AI markdown block', () => {
+  const aiResponse = `I have drafted this expense for you based on your lunch spend.
+\`\`\`json
+{
+  "action": "PROPOSE_TRANSACTION",
+  "data": {
+    "type": "expense",
+    "amount": 450,
+    "note": "Lunch with client at Swiggy",
+    "date": "2026-11-28",
+    "category": "Food & Dining"
+  }
+}
+\`\`\`
+Please confirm to save this transaction.`
+
+  const parsed = parseProposedTransaction(aiResponse)
+  expect(parsed).toEqual({
+    action: 'PROPOSE_TRANSACTION',
+    data: {
+      type: 'expense',
+      amount: 450,
+      note: 'Lunch with client at Swiggy',
+      date: '2026-11-28',
+      category: 'Food & Dining'
+    }
+  })
+})
+
+test('SEC-31-03', 'TransactionConfirmationCard component exists and exports a valid React function', () => {
+  const fullPath = path.join(__dirname, 'src', 'components', 'TransactionConfirmationCard.jsx')
+  expect(fs.existsSync(fullPath)).toBe(true)
+  const content = fs.readFileSync(fullPath, 'utf8')
+  expect(content.includes('export default function TransactionConfirmationCard')).toBe(true)
+})
+
+// =============================================================================
+// SECTION 32: Debt Payoff Simulator & Budget Velocity Metrics
+// =============================================================================
+console.log('\n▶ [SECTION 32] Debt Payoff Simulator & Budget Velocity Metrics')
+
+test('SEC-32-01', 'calculateBurnVelocity computes daily burn velocity, projected spend and safe allowance accurately', () => {
+  const velocity = calculateBurnVelocity({
+    totalSpent: 15000,
+    monthlyBudget: 30000,
+    referenceDate: new Date('2026-11-15T12:00:00')
+  })
+
+  // At day 15, 15,000 spent => dailyVelocity = 1000/day
+  expect(velocity.dailyVelocity).toBe(1000)
+  // Days remaining in Nov (30 days) = 30 - 15 = 15
+  expect(velocity.daysRemaining).toBe(15)
+  // Projected spend = 15,000 + (1000 * 15) = 30,000
+  expect(velocity.projectedSpend).toBe(30000)
+  // Safe daily spend for remaining days = (30,000 - 15,000) / 15 = 1,000 / day
+  expect(velocity.safeDailySpend).toBe(1000)
+})
+
+test('SEC-32-02', 'calculateEnvelopeSummary calculates 50/30/20 target distribution against monthly income', () => {
+  const result = calculateEnvelopeSummary({
+    monthlyIncome: 100000,
+    categories: [
+      { id: 'c1', name: 'Groceries' },
+      { id: 'c2', name: 'Dining Out' },
+      { id: 'c3', name: 'Mutual Fund SIP' }
+    ],
+    spendingMap: { c1: 25000, c2: 12000, c3: 20000 }
+  })
+
+  // Needs target = 50% of 100k = 50,000
+  expect(result.envelopes.needs.target).toBe(50000)
+  // Wants target = 30% of 100k = 30,000
+  expect(result.envelopes.wants.target).toBe(30000)
+  // Savings target = 20% of 100k = 20,000
+  expect(result.envelopes.savings.target).toBe(20000)
+})
+
+// =============================================================================
+// SECTION 33: Option A Encrypted Backup & Deduplicated Restore Engine
+// =============================================================================
+console.log('\n▶ [SECTION 33] Option A Encrypted Backup & Deduplicated Restore Engine')
+
+test('SEC-33-01', 'reconcileTransactions skips exact duplicate transactions on restore', () => {
+  const existing = [
+    { date: '2026-11-20', amount: 450, type: 'expense', note: 'Coffee' },
+    { date: '2026-11-25', amount: 85000, type: 'income', note: 'Salary' }
+  ]
+
+  const imported = [
+    { date: '2026-11-20', amount: 450, type: 'expense', note: 'Coffee' }, // duplicate
+    { date: '2026-11-26', amount: 1200, type: 'expense', note: 'Fuel' }    // new
+  ]
+
+  const result = reconcileTransactions(existing, imported)
+  expect(result.skippedDuplicates).toBe(1)
+  expect(result.toInsert.length).toBe(1)
+  expect(result.toInsert[0].note).toBe('Fuel')
+})
+
+test('SEC-33-02', 'backupRestoreEngine file exists and exports encryption and reconciliation tools', () => {
+  const fullPath = path.join(__dirname, 'src', 'utils', 'backupRestoreEngine.js')
+  expect(fs.existsSync(fullPath)).toBe(true)
+  const content = fs.readFileSync(fullPath, 'utf8')
+  expect(content.includes('export async function encryptBackupData')).toBe(true)
+  expect(content.includes('export async function decryptBackupData')).toBe(true)
+  expect(content.includes('export function reconcileTransactions')).toBe(true)
+})
+
+// =============================================================================
+// SECTION 34: FINANCE OS Simplification, Audit Logs, Concurrency & Crypto Integrity
+// =============================================================================
+console.log('\n▶ [SECTION 34] FINANCE OS Simplification, Audit Logs, Concurrency & Crypto Integrity')
+
+test('SEC-34-01', 'detectRecurringPatterns accurately identifies monthly and weekly recurring charges', () => {
+  const txns = [
+    { id: 'r1', date: '2026-09-05', amount: 649, type: 'expense', note: 'Netflix Subscription' },
+    { id: 'r2', date: '2026-10-05', amount: 649, type: 'expense', note: 'Netflix Subscription' },
+    { id: 'r3', date: '2026-11-05', amount: 649, type: 'expense', note: 'Netflix Subscription' },
+    { id: 'o1', date: '2026-11-12', amount: 2200, type: 'expense', note: 'Random Shoes Purchase' }
+  ]
+
+  const result = detectRecurringPatterns(txns)
+  expect(result.recurringIds.has('r1')).toBe(true)
+  expect(result.recurringIds.has('r2')).toBe(true)
+  expect(result.recurringIds.has('o1')).toBe(false)
+  expect(result.patterns.length).toBe(1)
+  expect(result.patterns[0].cadence).toBe('Monthly')
+})
+
+await asyncTest('SEC-34-02', 'Encrypted backup round-trip and SHA-256 tamper verification succeed/reject properly', async () => {
+  const payload = { transactions: [{ id: 't1', amount: 1250, note: 'Groceries', date: '2026-11-28', type: 'expense' }] }
+  const encrypted = await encryptBackupData(payload, 'StrongPass!2026')
+  expect(encrypted.encrypted).toBe(true)
+  expect(typeof encrypted.integrity_sha256).toBe('string')
+
+  const decrypted = await decryptBackupData(encrypted, 'StrongPass!2026')
+  expect(decrypted.transactions[0].amount).toBe(1250)
+
+  // Verify unencrypted tampered payload triggers checksum rejection
+  const plain = await encryptBackupData(payload, '')
+  plain.data.transactions[0].amount = 999999
+  let rejected = false
+  try {
+    await decryptBackupData(plain, '')
+  } catch (err) {
+    rejected = err.message.includes('checksum')
+  }
+  expect(rejected).toBe(true)
+})
+
+test('SEC-34-03', 'FINANCE OS Sidebar, Dashboard date filters & TransactionForm concurrency/double-submit locks are active', () => {
+  const sidebarCode = fs.readFileSync(path.join(__dirname, 'src/components/Sidebar.jsx'), 'utf8')
+  expect(sidebarCode.includes('FINANCE OS')).toBe(true)
+  expect(sidebarCode.includes('PRIMARY_NAV')).toBe(true)
+
+  const formCode = fs.readFileSync(path.join(__dirname, 'src/components/TransactionForm.jsx'), 'utf8')
+  expect(formCode.includes('submittingRef')).toBe(true)
+  expect(formCode.includes('Concurrency conflict')).toBe(true)
+  expect(formCode.includes('DRAFT_STORAGE_KEY')).toBe(true)
+  expect(formCode.includes('recordTransactionAudit')).toBe(true)
+
+  const dashCode = fs.readFileSync(path.join(__dirname, 'src/pages/Dashboard.jsx'), 'utf8')
+  expect(dashCode.includes('DATE_PRESETS')).toBe(true)
+  expect(dashCode.includes('last_month')).toBe(true)
+})
+
+// =============================================================================
+// SECTION 35: Master Project Consolidation, Security Hardening & Hub Integration
+// =============================================================================
+console.log('\n▶ [SECTION 35] Master Consolidation, Security Hardening & Hub Integration')
+
+test('SEC-35-01', 'Consolidated Hubs & Backward-Compatible Alias Routes are wired in App.jsx', () => {
+  const appCode = fs.readFileSync(path.join(__dirname, 'src/App.jsx'), 'utf8')
+  expect(appCode.includes('PlanningPage')).toBe(true)
+  expect(appCode.includes('InvestmentsPage')).toBe(true)
+  expect(appCode.includes('SettingsPage')).toBe(true)
+  expect(appCode.includes('/planning')).toBe(true)
+  expect(appCode.includes('/investments')).toBe(true)
+  expect(appCode.includes('/settings')).toBe(true)
+  expect(appCode.includes('initialTab="budgets"')).toBe(true)
+  expect(appCode.includes('initialTab="portfolio"')).toBe(true)
+})
+
+test('SEC-35-02', 'supabaseClient.js removes hardcoded placeholder Supabase credentials', () => {
+  const clientCode = fs.readFileSync(path.join(__dirname, 'src/lib/supabaseClient.js'), 'utf8')
+  expect(clientCode.includes('placeholder.supabase.co')).toBe(false)
+  expect(clientCode.includes('placeholder-anon-key')).toBe(false)
+  expect(clientCode.includes('isSupabaseConfigured')).toBe(true)
+})
+
+test('SEC-35-03', 'Duplicate modals/files deleted and ReceiptScannerModal unifies AI + Offline OCR', () => {
+  const obsoleteFiles = [
+    'src/components/AiFinancialAdvisorModal.jsx',
+    'src/components/AiReceiptScannerModal.jsx',
+    'src/components/QuickAddFAB.jsx',
+    'src/components/SubscriptionLeakModal.jsx',
+    'src/utils/gamificationEngine.js',
+  ]
+  obsoleteFiles.forEach((rel) => {
+    expect(fs.existsSync(path.join(__dirname, rel))).toBe(false)
+  })
+
+  const scannerCode = fs.readFileSync(path.join(__dirname, 'src/components/ReceiptScannerModal.jsx'), 'utf8')
+  expect(scannerCode.includes('scanReceiptWithAi')).toBe(true)
+  expect(scannerCode.includes('tesseract.js')).toBe(true)
+  expect(scannerCode.includes('onApplyExtracted')).toBe(true)
+  expect(scannerCode.includes('onTransactionCreated')).toBe(true)
+})
+
+test('SEC-35-04', 'Migration 012 defines composite covering performance indexes', () => {
+  const sql = fs.readFileSync(path.join(__dirname, 'supabase/migrations/012_master_consolidation_indexes.sql'), 'utf8')
+  expect(sql.includes('idx_transactions_user_date_desc')).toBe(true)
+  expect(sql.includes('idx_sips_user_active')).toBe(true)
+  expect(sql.includes('idx_debts_user_status')).toBe(true)
 })
 
 // =============================================================================

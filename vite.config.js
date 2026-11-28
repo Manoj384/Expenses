@@ -7,6 +7,11 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  server: {
+    watch: {
+      ignored: ['**/*.rar', '**/*.zip', '**/playwright-report/**', '**/test-results/**'],
+    },
+  },
   build: {
     chunkSizeWarningLimit: 600,
     rollupOptions: {

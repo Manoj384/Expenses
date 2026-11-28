@@ -25,7 +25,7 @@ import {
   Percent,
 } from 'lucide-react'
 
-export default function FinancialPlanningPage() {
+export default function FinancialPlanningPage({ isEmbedded = false }) {
   const { user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialTab = searchParams.get('tab') || 'forecast'
@@ -129,7 +129,7 @@ export default function FinancialPlanningPage() {
   const currentTabObj = tabs.find((t) => t.id === activeTab) || tabs[0]
 
   return (
-    <Layout title="Financial Planning & Toolkit Suite">
+    <Layout title="Financial Planning & Toolkit Suite" isEmbedded={isEmbedded}>
       <div className="space-y-6">
         {/* Top Header & Tab Selector Bar */}
         <div className="card p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-none shadow-xl">

@@ -36,11 +36,12 @@ const DEFAULT_BUDGETS = [
   { category: 'Utilities', limit: 6000, threshold: 80 },
 ]
 
-export default function Budgets() {
+export default function Budgets({ isEmbedded = false }) {
   const { user } = useAuth()
   const [categories, setCategories] = useState([])
   const [budgets, setBudgets] = useState([])
   const [spendingMap, setSpendingMap] = useState({})
+  const [prevSpendingMap, setPrevSpendingMap] = useState({})
   const [monthlyIncome, setMonthlyIncome] = useState(() => {
     return parseFloat(localStorage.getItem('ft_custom_monthly_income')) || 85000
   })
@@ -66,18 +67,21 @@ export default function Budgets() {
     try {
       const monthStart = startOfMonth()
       const monthEnd = endOfMonth()
+      const nowD = new Date()
+      const prevStart = `${new Date(nowD.getFullYear(), nowD.getMonth() - 1, 1).toISOString().slice(0, 10)}`
+      const prevEnd = `${new Date(nowD.getFullYear(), nowD.getMonth(), 0).toISOString().slice(0, 10)}`
 
-      const [catRes, budRes, txRes] = await Promise.all([
+      const [catRes, budRes, txRes, prevTxRes] = await Promise.all([
         supabase.from('categories').select('*').eq('user_id', user.id).eq('type', 'expense'),
         supabase.from('budgets').select('*').eq('user_id', user.id),
         supabase.from('transactions').select('id, amount, category_id, type, note').eq('user_id', user.id).gte('date', monthStart).lte('date', monthEnd),
+        supabase.from('transactions').select('id, amount, category_id, type, note').eq('user_id', user.id).gte('date', prevStart).lte('date', prevEnd),
       ])
 
       const cats = catRes.data || []
       setCategories(cats)
       setBudgets(budRes.data || [])
 
-      // Calculate category spend map and income for current month
       const spentByCat = {}
       let detectedIncome = 0
       for (const tx of txRes.data || []) {
@@ -90,6 +94,16 @@ export default function Budgets() {
         }
       }
       setSpendingMap(spentByCat)
+
+      const prevSpentByCat = {}
+      for (const tx of prevTxRes.data || []) {
+        const isSavings = tx.type === 'savings' || tx.note?.startsWith('[Savings]')
+        if (isSavings) continue
+        if (tx.type === 'expense' && tx.category_id) {
+          prevSpentByCat[tx.category_id] = (prevSpentByCat[tx.category_id] || 0) + parseFloat(tx.amount || 0)
+        }
+      }
+      setPrevSpendingMap(prevSpentByCat)
 
       // If user has actual logged income this month, use it unless custom overridden
       if (detectedIncome > 0 && !localStorage.getItem('ft_custom_monthly_income')) {
@@ -121,11 +135,16 @@ export default function Budgets() {
   const budgetList = categories.map(cat => {
     const b = budgets.find(x => x.category_id === cat.id)
     const spent = spendingMap[cat.id] || 0
+    const prevSpent = prevSpendingMap[cat.id] || 0
     const limit = b ? parseFloat(b.monthly_limit) : (DEFAULT_BUDGETS.find(d => d.category.toLowerCase() === cat.name.toLowerCase())?.limit || 10000)
-    const threshold = b ? b.alert_threshold_pct : 80
+    const threshold = b ? b.alert_threshold_pct : 70
     const pct = limit > 0 ? (spent / limit) * 100 : 0
-    const isOver = spent > limit
+    const remaining = limit - spent
+    const isOver = spent > limit || pct >= 100
+    const isCritical90 = !isOver && pct >= 90
+    const isWatch70 = !isOver && !isCritical90 && pct >= 70
     const isWarning = !isOver && pct >= threshold
+    const momDeltaPct = prevSpent > 0 ? Math.round(((spent - prevSpent) / prevSpent) * 100) : null
 
     // Spending velocity metrics
     const dailyBurnRate = spent / Math.max(currentDay, 1)
@@ -138,10 +157,15 @@ export default function Budgets() {
       catName: cat.name,
       budgetId: b?.id,
       spent,
+      prevSpent,
+      remaining,
+      momDeltaPct,
       limit,
       threshold,
       pct,
       isOver,
+      isCritical90,
+      isWatch70,
       isWarning,
       dailyBurnRate,
       projectedSpend,
@@ -217,7 +241,7 @@ export default function Budgets() {
   }
 
   return (
-    <Layout title="Smart Budget Caps & Spending Alerts">
+    <Layout title="Smart Budget Caps & Spending Alerts" isEmbedded={isEmbedded}>
       {error && <div className="bg-red-50 text-red-700 text-xs p-3 rounded-lg mb-4">{error}</div>}
       {success && (
         <div className="bg-emerald-50 text-emerald-800 text-xs p-3 rounded-lg mb-4 flex items-center gap-2">
@@ -398,6 +422,62 @@ export default function Budgets() {
         totalSpent={totalSpent}
       />
 
+      {/* Budget Summary Table (Budget | Spent | Remaining | vs Last Month | Alert Tier) */}
+      {budgetList.length > 0 && (
+        <div className="card mb-6 overflow-x-auto">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Category Budget Overview &amp; Threshold Alerts
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Alerts trigger automatically at 70% (Watch), 90% (Critical), and 100% (Exceeded)
+              </p>
+            </div>
+          </div>
+          <table className="w-full text-xs text-left">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-wider">
+                <th className="py-2 pr-3 font-semibold">Category</th>
+                <th className="py-2 px-3 font-semibold text-right">Budget</th>
+                <th className="py-2 px-3 font-semibold text-right">Spent</th>
+                <th className="py-2 px-3 font-semibold text-right">Remaining</th>
+                <th className="py-2 px-3 font-semibold text-right">vs Last Month</th>
+                <th className="py-2 pl-3 font-semibold text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              {budgetList.map((item) => (
+                <tr key={`row-${item.catId}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <td className="py-2.5 pr-3 font-semibold text-slate-800 dark:text-slate-100">{item.catName}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300">{formatCurrency(item.limit)}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900 dark:text-white">{formatCurrency(item.spent)}</td>
+                  <td className={`py-2.5 px-3 text-right tabular-nums font-bold ${item.remaining < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    {item.remaining < 0 ? `-${formatCurrency(Math.abs(item.remaining))}` : formatCurrency(item.remaining)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-slate-500 dark:text-slate-400">
+                    {item.momDeltaPct === null ? '—' : `${item.momDeltaPct > 0 ? '+' : ''}${item.momDeltaPct}%`}
+                  </td>
+                  <td className="py-2.5 pl-3 text-right">
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      item.isOver
+                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                        : item.isCritical90
+                        ? 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300'
+                        : item.isWatch70
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                    }`}>
+                      {item.isOver ? '100% Exceeded' : item.isCritical90 ? '90% Critical' : item.isWatch70 ? '70% Watch' : 'On Track'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {/* Category Budget Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {budgetList.map((item) => (
@@ -406,7 +486,7 @@ export default function Budgets() {
             className={`card flex flex-col justify-between border transition-all ${
               item.isOver
                 ? 'border-rose-300 bg-rose-50/20 dark:bg-rose-950/10 shadow-sm'
-                : item.willOvershoot
+                : item.isCritical90 || item.willOvershoot
                 ? 'border-amber-300 bg-amber-50/20 dark:bg-amber-950/10 shadow-sm'
                 : 'border-gray-100 dark:border-slate-800'
             }`}
@@ -419,11 +499,13 @@ export default function Budgets() {
                 <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                   item.isOver
                     ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                    : item.willOvershoot
+                    : item.isCritical90
+                    ? 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300'
+                    : item.isWatch70 || item.willOvershoot
                     ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
                     : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                 }`}>
-                  {item.isOver ? '⚠️ Exceeded' : item.willOvershoot ? '🔥 High Burn Rate' : '✓ Safe Pace'}
+                  {item.isOver ? '100% Exceeded' : item.isCritical90 ? '90% Warning' : item.isWatch70 ? '70% Watch' : item.willOvershoot ? 'High Burn' : 'Safe Pace'}
                 </span>
               </div>
 

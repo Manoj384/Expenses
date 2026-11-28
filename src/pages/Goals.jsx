@@ -92,7 +92,7 @@ function generateSafeId() {
   return `goal-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`
 }
 
-export default function Goals() {
+export default function Goals({ isEmbedded = false }) {
   const { user } = useAuth()
 
   // Local storage backed goals with initial fallback
@@ -580,7 +580,7 @@ export default function Goals() {
   }
 
   return (
-    <Layout title="Financial Goals Tracker">
+    <Layout title="Financial Goals Tracker" isEmbedded={isEmbedded}>
       {error && <div className="bg-red-50 text-red-700 text-xs p-3 rounded-lg mb-4">{error}</div>}
       {success && (
         <div className="bg-emerald-50 text-emerald-800 text-xs p-3 rounded-lg mb-4 flex items-center gap-2">

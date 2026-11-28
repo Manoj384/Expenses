@@ -18,15 +18,16 @@ import {
 } from 'lucide-react'
 
 export default function PredictiveCashflowCard({
-  currentBalance = 45000,
-  monthlyIncome = 85000,
-  dailyBurnRate = 1200,
+  currentBalance = 0,
+  monthlyIncome = 0,
+  dailyBurnRate = 0,
   sips = [],
   bills = [],
   debts = [],
 }) {
   const [safeBuffer, setSafeBuffer] = useState(DEFAULT_SAFE_BUFFER)
   const [salaryDay, setSalaryDay] = useState(1)
+  const [horizonDays, setHorizonDays] = useState(30)
   const [showConfig, setShowConfig] = useState(false)
 
   const projection = useMemo(() => {
@@ -38,22 +39,25 @@ export default function PredictiveCashflowCard({
       sips,
       bills,
       debts,
-      projectionDays: 30,
+      projectionDays: horizonDays,
       safeBuffer,
     })
-  }, [currentBalance, monthlyIncome, salaryDay, dailyBurnRate, sips, bills, debts, safeBuffer])
+  }, [currentBalance, monthlyIncome, salaryDay, dailyBurnRate, sips, bills, debts, horizonDays, safeBuffer])
 
   const { timeline, minBalance, minBalanceDate, hasDipRisk, riskLevel, recommendation } = projection
+  const monthlyBurn = dailyBurnRate * 30
+  const runwayMonths = monthlyBurn > 0 ? (Math.max(0, currentBalance) / monthlyBurn).toFixed(1) : null
+  const scaleMax = Math.max(monthlyIncome * 1.5, currentBalance * 1.2, safeBuffer * 2, 1)
 
   return (
-    <div className="card p-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-sm space-y-4">
+    <div className="card p-5 border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl space-y-4">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 flex items-center gap-1.5">
               <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-              AI 30-Day Cashflow Forecaster
+              {horizonDays}-Day Cashflow Forecast
             </span>
             <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
               riskLevel === 'CRITICAL'
@@ -62,21 +66,43 @@ export default function PredictiveCashflowCard({
                 ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300'
                 : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300'
             }`}>
-              {riskLevel === 'CRITICAL' ? '⚠️ High Cash Crunch Risk' : riskLevel === 'MODERATE' ? '⚡ Buffer Dip Alert' : '✓ Cashflow Stable'}
+              {riskLevel === 'CRITICAL' ? 'High Cash Crunch Risk' : riskLevel === 'MODERATE' ? 'Buffer Dip Alert' : 'Cashflow Stable'}
             </span>
           </div>
-          <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-            Forward-Looking Bank Balance Timeline
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            Forward-Looking Balance Timeline
           </h3>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Deterministic projection assuming {formatCurrency(dailyBurnRate)}/day burn + scheduled SIPs &amp; EMIs
+          </p>
         </div>
 
-        <button
-          onClick={() => setShowConfig(!showConfig)}
-          className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5 self-start sm:self-auto"
-        >
-          <Sliders className="h-3.5 w-3.5" />
-          <span>{showConfig ? 'Hide Config' : 'Adjust Model'}</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200/70 dark:border-slate-700">
+            {[30, 60, 90].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setHorizonDays(d)}
+                className={`px-2 py-1 text-[11px] font-semibold rounded-lg transition-colors ${
+                  horizonDays === d
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                {d}D
+              </button>
+            ))}
+          </div>
+
+          <button
+            onClick={() => setShowConfig(!showConfig)}
+            className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1.5"
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{showConfig ? 'Hide' : 'Model'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Inline Config */}
@@ -131,46 +157,46 @@ export default function PredictiveCashflowCard({
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <div className="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/40 border border-gray-100 dark:border-slate-800">
-          <p className="text-[11px] text-gray-500 dark:text-slate-400 font-medium">Estimated Lowest Dip</p>
-          <p className={`text-lg font-black mt-0.5 ${minBalance < safeBuffer ? 'text-rose-600 dark:text-rose-400' : 'text-gray-900 dark:text-white'}`}>
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Projected Low ({horizonDays}D)</p>
+          <p className={`text-base sm:text-lg font-bold tabular-nums mt-0.5 ${minBalance < safeBuffer ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
             {formatCurrency(minBalance)}
           </p>
-          <p className="text-[10px] text-gray-400 dark:text-slate-500 mt-0.5">on {minBalanceDate}</p>
+          <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">on {minBalanceDate}</p>
         </div>
 
-        <div className="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/40 border border-gray-100 dark:border-slate-800">
-          <p className="text-[11px] text-gray-500 dark:text-slate-400 font-medium">Daily Outflow Velocity</p>
-          <p className="text-lg font-black text-gray-900 dark:text-white mt-0.5">
-            {formatCurrency(dailyBurnRate)}/day
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Daily Burn Rate</p>
+          <p className="text-base sm:text-lg font-bold tabular-nums text-slate-900 dark:text-white mt-0.5">
+            {formatCurrency(dailyBurnRate)}/d
           </p>
-          <p className="text-[10px] text-gray-400 dark:text-slate-500 mt-0.5">baseline living pace</p>
+          <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">recorded spend pace</p>
         </div>
 
-        <div className="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/40 border border-gray-100 dark:border-slate-800 col-span-2 sm:col-span-1">
-          <p className="text-[11px] text-gray-500 dark:text-slate-400 font-medium">Safety Buffer Ceiling</p>
-          <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
-            {formatCurrency(safeBuffer)}
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 col-span-2 sm:col-span-1">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Emergency Runway</p>
+          <p className="text-base sm:text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+            {runwayMonths !== null ? `${runwayMonths} mo` : '—'}
           </p>
-          <p className="text-[10px] text-gray-400 dark:text-slate-500 mt-0.5">minimum reserve</p>
+          <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">Buffer: {formatCurrency(safeBuffer)}</p>
         </div>
       </div>
 
-      {/* Interactive 30-Day Mini Timeline Bar */}
+      {/* Interactive 30/60/90-Day Mini Timeline Bar */}
       <div>
-        <p className="text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-2">
-          30-Day Projected Trajectory (Hover for breakdown)
+        <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-2">
+          {horizonDays}-Day Projected Trajectory (Hover for daily events)
         </p>
-        <div className="grid grid-cols-15 sm:grid-cols-30 gap-1 h-12 items-end bg-gray-100 dark:bg-slate-800 p-2 rounded-xl">
+        <div className="flex gap-0.5 h-12 items-end bg-slate-100 dark:bg-slate-800 p-2 rounded-xl overflow-hidden">
           {timeline.map((t) => {
-            const heightPct = Math.min(Math.max((t.balance / (monthlyIncome * 1.5)) * 100, 15), 100)
+            const heightPct = Math.min(Math.max((Math.max(0, t.balance) / scaleMax) * 100, 12), 100)
             return (
               <div
                 key={t.date}
                 title={`${t.date}: ${formatCurrency(t.balance)} (Inflow: ${formatCurrency(t.inflow)}, Outflow: ${formatCurrency(t.outflow)})${t.events.length > 0 ? ` [${t.events.map(e => e.name).join(', ')}]` : ''}`}
-                className={`w-full rounded-xs transition-all cursor-pointer ${
+                className={`flex-1 min-w-[2px] rounded-xs transition-colors cursor-pointer ${
                   t.isDip
-                    ? 'bg-rose-500 hover:bg-rose-600 animate-pulse'
+                    ? 'bg-rose-500 hover:bg-rose-600'
                     : t.inflow > 0
                     ? 'bg-emerald-500 hover:bg-emerald-600'
                     : 'bg-blue-500 hover:bg-blue-600'
@@ -180,10 +206,10 @@ export default function PredictiveCashflowCard({
             )
           })}
         </div>
-        <div className="flex items-center justify-between text-[10px] text-gray-400 dark:text-slate-500 mt-1 px-1">
+        <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-slate-500 mt-1 px-1">
           <span>Today</span>
-          <span>Day 15</span>
-          <span>Day 30</span>
+          <span>Day {Math.round(horizonDays / 2)}</span>
+          <span>Day {horizonDays}</span>
         </div>
       </div>
     </div>

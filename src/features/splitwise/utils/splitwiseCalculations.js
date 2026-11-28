@@ -4,9 +4,9 @@
  */
 
 /**
- * Compute net balances for all members from a list of expenses.
+ * Compute net balances for all members from a list of expenses and settlements.
  */
-export function computeNetBalances(members = [], expenses = []) {
+export function computeNetBalances(members = [], expenses = [], settlements = []) {
   const netBalances = {}
   members.forEach(m => { netBalances[m.id] = 0 })
 
@@ -17,7 +17,7 @@ export function computeNetBalances(members = [], expenses = []) {
     totalSpend += amt
 
     // Credit payer(s)
-    if (exp.payer_mode === 'multiple' && exp.paid_by) {
+    if (exp.payer_mode === 'multiple' && exp.paid_by && typeof exp.paid_by === 'object') {
       Object.entries(exp.paid_by).forEach(([pId, pAmt]) => {
         netBalances[pId] = (netBalances[pId] || 0) + Number(pAmt || 0)
       })
@@ -33,21 +33,27 @@ export function computeNetBalances(members = [], expenses = []) {
     }
   })
 
+  settlements.forEach(s => {
+    const amt = Number(s.amount) || 0
+    if (netBalances[s.from_id] !== undefined) netBalances[s.from_id] += amt
+    if (netBalances[s.to_id] !== undefined) netBalances[s.to_id] -= amt
+  })
+
   return { netBalances, totalSpend }
 }
 
 /**
  * Greedily simplify debts to minimize the total number of cross-member settlement transfers.
  */
-export function simplifyDebts(netBalances = {}, members = []) {
+export function simplifyDebts(netBalances = {}, members = [], threshold = 0.05) {
   const creditors = []
   const debtors = []
 
   Object.entries(netBalances).forEach(([mId, bal]) => {
     const rounded = Math.round(bal * 100) / 100
     const member = members.find(m => m.id === mId) || { id: mId, name: 'Unknown' }
-    if (rounded > 0.05) creditors.push({ member, amount: rounded })
-    else if (rounded < -0.05) debtors.push({ member, amount: -rounded })
+    if (rounded > threshold) creditors.push({ member, amount: rounded })
+    else if (rounded < -threshold) debtors.push({ member, amount: -rounded })
   })
 
   creditors.sort((a, b) => b.amount - a.amount)
@@ -62,7 +68,7 @@ export function simplifyDebts(netBalances = {}, members = []) {
     const deb = debtors[dIdx]
     const settleAmt = Math.min(cred.amount, deb.amount)
 
-    if (settleAmt > 0.05) {
+    if (settleAmt > threshold) {
       simplifiedDebts.push({
         from: deb.member,
         to: cred.member,
@@ -73,8 +79,8 @@ export function simplifyDebts(netBalances = {}, members = []) {
     cred.amount -= settleAmt
     deb.amount -= settleAmt
 
-    if (cred.amount <= 0.05) cIdx++
-    if (deb.amount <= 0.05) dIdx++
+    if (cred.amount <= threshold) cIdx++
+    if (deb.amount <= threshold) dIdx++
   }
 
   return simplifiedDebts

@@ -19,7 +19,7 @@ import {
 
 const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
-export default function PastExpenses() {
+export default function PastExpenses({ isEmbedded = false }) {
   const { user } = useAuth()
   const [selectedYear, setSelectedYear] = useState('ALL')
   const [selectedMonth, setSelectedMonth] = useState('ALL')
@@ -208,7 +208,7 @@ export default function PastExpenses() {
   const paymentMethodsList = useMemo(() => Array.from(new Set(pastData.map(d => d.payment_method))).sort(), [])
 
   return (
-    <Layout title="Past Expenses Board (2024 - 2026)">
+    <Layout title="Past Expenses Board (2024 - 2026)" isEmbedded={isEmbedded}>
       {/* Live Sync Banner */}
       <div className="card mb-6 bg-gradient-to-r from-blue-900 to-indigo-900 text-white border-none shadow-md p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

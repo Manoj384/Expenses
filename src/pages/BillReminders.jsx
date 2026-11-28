@@ -87,7 +87,7 @@ const DEFAULT_BILLS = [
   },
 ]
 
-export default function BillReminders() {
+export default function BillReminders({ isEmbedded = false }) {
   const { user } = useAuth()
   const storageKey = `ft_bill_reminders_${user?.id || 'guest'}`
   const currentMonthKey = new Date().toISOString().slice(0, 7) // '2026-09'
@@ -280,7 +280,7 @@ export default function BillReminders() {
   }
 
   return (
-    <Layout title="Bill Reminders & Recurring Subscriptions">
+    <Layout title="Bill Reminders & Recurring Subscriptions" isEmbedded={isEmbedded}>
       {error && <div className="bg-red-50 text-red-700 text-xs p-3 rounded-lg mb-4">{error}</div>}
       {success && (
         <div className="bg-emerald-50 text-emerald-800 text-xs p-3 rounded-lg mb-4 flex items-center gap-2">

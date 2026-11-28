@@ -31,7 +31,7 @@ const STORAGE_KEY = 'ft_statement_transactions'
 // Helper: get local cache key per user
 const localKey = (userId) => userId ? `ft_stmt_${userId}` : STORAGE_KEY
 
-export default function Statements() {
+export default function Statements({ isEmbedded = false }) {
   const { user } = useAuth()
   const { addToast } = useToast()
   const fileInputRef = useRef(null)
@@ -399,7 +399,7 @@ export default function Statements() {
   const netBalance = totalCredits - totalDebits
 
   return (
-    <Layout title="Statements & Bill OCR">
+    <Layout title="Statements & Bill OCR" isEmbedded={isEmbedded}>
       <div className="space-y-6 max-w-7xl mx-auto">
         {/* Top Header Card */}
         <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-900 text-white rounded-3xl p-6 md:p-8 shadow-xl relative overflow-hidden">

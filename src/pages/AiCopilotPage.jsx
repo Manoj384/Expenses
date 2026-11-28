@@ -1,191 +1,123 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
-import AutoPilotDigestModal from '../components/AutoPilotDigestModal'
-import AiVoiceChatbotModal from '../components/AiVoiceChatbotModal'
-import CreditCardSmartPayerModal from '../components/CreditCardSmartPayerModal'
+import AiChatbotWidget from '../components/AiChatbotWidget'
 import AiAnomalySentinelModal from '../components/AiAnomalySentinelModal'
-import TelegramWhatsAppBotModal from '../components/TelegramWhatsAppBotModal'
-import AiMaintenanceWidget from '../components/AiMaintenanceWidget'
-import FinancialAdvisorsModal from '../components/FinancialAdvisorsModal'
 import QuickIngestModal from '../components/QuickIngestModal'
-import {
-  SunMedium,
-  Mic,
-  CreditCard,
-  ShieldAlert,
-  Bot,
-  Sparkles,
-  Zap,
-  Brain,
-  MessageSquare,
-} from 'lucide-react'
+import AutoPilotDigestModal from '../components/AutoPilotDigestModal'
+import { Bot, ShieldAlert, Zap, SunMedium } from 'lucide-react'
 
 export default function AiCopilotPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const initialTab = searchParams.get('tab') || 'digest'
-  const [activeTab, setActiveTab] = useState(initialTab)
+  const initialMode = searchParams.get('tab') || 'assistant'
+  const [activeView, setActiveView] = useState(initialMode === 'quick-ingest' || initialMode === 'sentinel' || initialMode === 'digest' ? initialMode : 'assistant')
 
   useEffect(() => {
     const tabFromUrl = searchParams.get('tab')
-    if (tabFromUrl && tabFromUrl !== activeTab) {
-      setActiveTab(tabFromUrl)
+    if (tabFromUrl && ['assistant', 'quick-ingest', 'sentinel', 'digest'].includes(tabFromUrl) && tabFromUrl !== activeView) {
+      setActiveView(tabFromUrl)
     }
-  }, [searchParams, activeTab])
+  }, [searchParams, activeView])
 
-  const handleTabChange = (tabId) => {
-    setActiveTab(tabId)
-    setSearchParams({ tab: tabId })
+  const switchView = (view) => {
+    setActiveView(view)
+    setSearchParams({ tab: view })
   }
 
-  const tabs = [
-    {
-      id: 'digest',
-      label: 'Daily Auto-Pilot',
-      icon: SunMedium,
-      color: 'text-amber-500',
-      description: 'Morning automated financial briefing & WhatsApp dispatch',
-    },
-    {
-      id: 'voice',
-      label: 'Voice Companion',
-      icon: Mic,
-      color: 'text-cyan-500',
-      description: 'Alexa-style 2-way speech-to-speech voice companion ("Hey Manoj")',
-    },
-    {
-      id: 'advisors',
-      label: 'Board of Advisors',
-      icon: MessageSquare,
-      color: 'text-amber-400',
-      description: 'Multi-Agent financial council (Marcus: Risk, Aria: Wealth, Leo: Lifestyle)',
-    },
-    {
-      id: 'quick-ingest',
-      label: 'SMS & Quick Ingest',
-      icon: Zap,
-      color: 'text-emerald-400',
-      description: 'Zero-friction bank SMS & natural language expense parser and webhooks',
-    },
-    {
-      id: 'cards',
-      label: 'Card Float & Rewards',
-      icon: CreditCard,
-      color: 'text-amber-500',
-      description: '50-day interest-free grace period & category reward optimizer',
-    },
-    {
-      id: 'sentinel',
-      label: 'Anomaly Sentinel',
-      icon: ShieldAlert,
-      color: 'text-rose-500',
-      description: 'AI accidental double-charge & price-hike detector',
-    },
-    {
-      id: 'bot',
-      label: 'Telegram & WA Bot',
-      icon: Bot,
-      color: 'text-sky-500',
-      description: 'Instant chat logging & portfolio queries via Telegram/WhatsApp',
-    },
-    {
-      id: 'maintenance',
-      label: 'Learning Engine',
-      icon: Brain,
-      color: 'text-indigo-400',
-      description: 'Autonomous background supervisor, self-healing audits, and learned user financial habits',
-    },
-  ]
-
-  const currentTabObj = tabs.find((t) => t.id === activeTab) || tabs[0]
-
   return (
-    <Layout title="AI Financial Copilot & Autonomous Hub">
-      <div className="space-y-6">
-        {/* Top Header & Tab Selector Bar */}
-        <div className="card p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white border-none shadow-xl">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="bg-blue-500/20 text-blue-300 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] uppercase tracking-wider inline-flex items-center gap-1 border border-blue-400/30">
-                  <Sparkles className="h-3 w-3 text-cyan-300" />
-                  Autonomous AI Suite
-                </span>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                  Live Engine Active
-                </span>
+    <Layout title="AI Financial Assistant">
+      <div className="space-y-5">
+        {/* Clean Unified Header & Mode Bar */}
+        <div className="card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400">
+                <Bot className="h-4 w-4" />
+                Unified AI Assistant
+              </span>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                DB-Grounded · Two-Step Confirmation
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Ask questions about spending, loans, or savings, log expenses naturally, or scan receipts in one place.
+            </p>
+          </div>
+
+          <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 border border-slate-200/70 dark:border-slate-700 self-start sm:self-auto flex-wrap">
+            <button
+              type="button"
+              onClick={() => switchView('assistant')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                activeView === 'assistant'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Bot className="h-3.5 w-3.5" /> Chat &amp; Voice
+            </button>
+            <button
+              type="button"
+              onClick={() => switchView('quick-ingest')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                activeView === 'quick-ingest'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5" /> Receipt &amp; SMS Scan
+            </button>
+            <button
+              type="button"
+              onClick={() => switchView('sentinel')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                activeView === 'sentinel'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <ShieldAlert className="h-3.5 w-3.5" /> Smart Insights
+            </button>
+          </div>
+        </div>
+
+        {/* Unified Workspace */}
+        {activeView === 'assistant' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7">
+              <AiChatbotWidget isEmbedded={true} />
+            </div>
+
+            <div className="lg:col-span-5 space-y-5">
+              <div className="card p-4 sm:p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <SunMedium className="h-4 w-4 text-amber-500" /> Daily Brief &amp; Anomalies
+                  </h3>
+                </div>
+                <AutoPilotDigestModal isOpen={true} isEmbedded={true} onClose={() => {}} />
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-white">AI Financial Copilot</h2>
-              <p className="text-xs text-blue-200/90 mt-0.5">
-                {currentTabObj.description}
-              </p>
             </div>
           </div>
+        )}
 
-          {/* Tab Navigation Buttons */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-2 pt-2 border-t border-white/10">
-            {tabs.map((tab) => {
-              const Icon = tab.icon
-              const isActive = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => handleTabChange(tab.id)}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/30 scale-[1.02]'
-                      : 'bg-white/10 hover:bg-white/15 text-slate-200 hover:text-white'
-                  }`}
-                >
-                  <Icon className={`h-4 w-4 flex-shrink-0 ${isActive ? 'text-white' : tab.color}`} />
-                  <span className="truncate">{tab.label}</span>
-                </button>
-              )
-            })}
+        {activeView === 'quick-ingest' && (
+          <div className="card p-5 sm:p-6">
+            <QuickIngestModal isOpen={true} isEmbedded={true} onClose={() => switchView('assistant')} />
           </div>
-        </div>
+        )}
 
-        {/* Main Content Area rendered directly in the right window */}
-        <div className="card p-5 sm:p-6 bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm">
-          {activeTab === 'digest' && (
-            <AutoPilotDigestModal isOpen={true} isEmbedded={true} onClose={() => {}} />
-          )}
+        {activeView === 'sentinel' && (
+          <div className="card p-5 sm:p-6">
+            <AiAnomalySentinelModal isOpen={true} isEmbedded={true} onClose={() => switchView('assistant')} />
+          </div>
+        )}
 
-          {activeTab === 'voice' && (
-            <AiVoiceChatbotModal
-              isOpen={true}
-              isEmbedded={true}
-              onClose={() => {}}
-              autoStartListening={false}
-            />
-          )}
-
-          {activeTab === 'advisors' && (
-            <FinancialAdvisorsModal isOpen={true} isEmbedded={true} onClose={() => {}} />
-          )}
-
-          {activeTab === 'quick-ingest' && (
-            <QuickIngestModal isOpen={true} isEmbedded={true} onClose={() => {}} />
-          )}
-
-          {activeTab === 'cards' && (
-            <CreditCardSmartPayerModal isOpen={true} isEmbedded={true} onClose={() => {}} />
-          )}
-
-          {activeTab === 'sentinel' && (
-            <AiAnomalySentinelModal isOpen={true} isEmbedded={true} onClose={() => {}} />
-          )}
-
-          {activeTab === 'bot' && (
-            <TelegramWhatsAppBotModal isOpen={true} isEmbedded={true} onClose={() => {}} />
-          )}
-
-          {activeTab === 'maintenance' && (
-            <div className="space-y-4">
-              <AiMaintenanceWidget />
-            </div>
-          )}
-        </div>
+        {activeView === 'digest' && (
+          <div className="card p-5 sm:p-6">
+            <AutoPilotDigestModal isOpen={true} isEmbedded={true} onClose={() => switchView('assistant')} />
+          </div>
+        )}
       </div>
     </Layout>
   )

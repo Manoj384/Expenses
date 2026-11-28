@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -6,10 +7,13 @@ import Layout from '../components/Layout'
 import TransactionForm from '../components/TransactionForm'
 import TransactionList from '../components/TransactionList'
 import Modal from '../components/Modal'
+import LoadingSpinner from '../components/LoadingSpinner'
 import { SkeletonTable } from '../components/SkeletonLoader'
 import CategoryManager from '../components/CategoryManager'
 import PaymentMethodManager from '../components/PaymentMethodManager'
 const AdminLockModal = lazy(() => import('../components/AdminLockModal'))
+const PastExpenses = lazy(() => import('./PastExpenses'))
+const Statements = lazy(() => import('./Statements'))
 import StatementImportModal from '../components/StatementImportModal'
 import SmsUpiParserModal from '../components/SmsUpiParserModal'
 import MerchantAnalyticsModal from '../components/MerchantAnalyticsModal'
@@ -27,13 +31,41 @@ import {
   Smartphone,
   Store,
   ShieldCheck,
+  GitMerge,
+  ListOrdered,
+  History,
+  FileText,
 } from 'lucide-react'
 
 const PAGE_SIZE = 25
 
-export default function Transactions() {
+const WORKSPACE_TABS = [
+  { id: 'ledger', label: 'Transaction Ledger', icon: ListOrdered },
+  { id: 'archive', label: 'Historical Archive', icon: History },
+  { id: 'statements', label: 'Bank Statements & OCR', icon: FileText },
+]
+
+export default function Transactions({ initialTab = 'ledger' }) {
   const { user } = useAuth()
   const toast = useToast()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const urlTab = searchParams.get('tab')
+  const [workspaceTab, setWorkspaceTab] = useState(
+    urlTab && WORKSPACE_TABS.some((t) => t.id === urlTab) ? urlTab : initialTab
+  )
+
+  useEffect(() => {
+    if (urlTab && WORKSPACE_TABS.some((t) => t.id === urlTab)) {
+      setWorkspaceTab(urlTab)
+    } else if (initialTab) {
+      setWorkspaceTab(initialTab)
+    }
+  }, [urlTab, initialTab])
+
+  const handleWorkspaceTab = (tabId) => {
+    setWorkspaceTab(tabId)
+    setSearchParams({ tab: tabId }, { replace: true })
+  }
   const [transactions, setTransactions] = useState([])
   const [categories, setCategories] = useState([])
   const [paymentMethods, setPaymentMethods] = useState([])
@@ -53,6 +85,7 @@ export default function Transactions() {
   const [showMethods, setShowMethods] = useState(false)
   const [showAdminLock, setShowAdminLock] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
+  const [mergingDups, setMergingDups] = useState(false)
 
   const [filters, setFilters] = useState({
     type: '',
@@ -216,8 +249,90 @@ export default function Transactions() {
     }
   }
 
+  const handleMergeDuplicateTransactions = async () => {
+    if (!user || mergingDups) return
+    setMergingDups(true)
+    setError('')
+    try {
+      const { data: allRows, error: fetchErr } = await supabase
+        .from('transactions')
+        .select('id, date, amount, type, note, created_at')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: true })
+        .limit(2500)
+
+      if (fetchErr) throw fetchErr
+
+      const seen = new Set()
+      const duplicateIds = []
+      for (const tx of allRows || []) {
+        const key = `${tx.date || ''}|${Math.round(Number(tx.amount || 0) * 100)}|${tx.type || 'expense'}|${String(tx.note || '').trim().toLowerCase()}`
+        if (seen.has(key)) {
+          duplicateIds.push(tx.id)
+        } else {
+          seen.add(key)
+        }
+      }
+
+      if (duplicateIds.length === 0) {
+        toast.info('No duplicate transactions found in your ledger.')
+        return
+      }
+
+      for (let i = 0; i < duplicateIds.length; i += 50) {
+        const chunk = duplicateIds.slice(i, i + 50)
+        const { error: delErr } = await supabase
+          .from('transactions')
+          .delete()
+          .in('id', chunk)
+          .eq('user_id', user.id)
+        if (delErr) throw delErr
+      }
+
+      toast.success(`Merged & removed ${duplicateIds.length} duplicate transaction${duplicateIds.length === 1 ? '' : 's'}!`)
+      window.dispatchEvent(new CustomEvent('transaction-updated'))
+      fetchTransactions()
+    } catch {
+      setError('Unable to deduplicate transactions right now.')
+    } finally {
+      setMergingDups(false)
+    }
+  }
+
   return (
     <Layout title="Transactions">
+      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        {WORKSPACE_TABS.map((tab) => {
+          const Icon = tab.icon
+          const active = workspaceTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleWorkspaceTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                active
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.label}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {workspaceTab === 'archive' ? (
+        <Suspense fallback={<LoadingSpinner text="Loading historical archive..." />}>
+          <PastExpenses isEmbedded />
+        </Suspense>
+      ) : workspaceTab === 'statements' ? (
+        <Suspense fallback={<LoadingSpinner text="Loading statement parser..." />}>
+          <Statements isEmbedded />
+        </Suspense>
+      ) : (
+        <>
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg mb-4" role="alert">
           {error}
@@ -268,6 +383,15 @@ export default function Transactions() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button
+            onClick={handleMergeDuplicateTransactions}
+            disabled={mergingDups}
+            className="btn-secondary flex items-center gap-1.5 text-xs py-2"
+            title="Find and remove exact duplicate transactions"
+          >
+            <GitMerge className="h-4 w-4 text-amber-600" />
+            {mergingDups ? 'Merging...' : 'Merge Duplicates'}
+          </button>
           <button
             onClick={() => setShowAuditModal(true)}
             className="btn-secondary flex items-center gap-1.5 text-xs py-2"
@@ -463,6 +587,8 @@ export default function Transactions() {
         onClose={() => setShowAuditModal(false)}
         transactions={transactions}
       />
+        </>
+      )}
     </Layout>
   )
 }

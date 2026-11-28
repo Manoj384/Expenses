@@ -27,6 +27,7 @@ import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, formatTime } from '../utils/dateUtils'
 import { hapticLight, hapticMedium, hapticSuccess } from '../utils/haptics'
 import { getTransactionAuditResult } from '../utils/backgroundAiReviewer'
+import { getTransactionAuditLogs } from '../utils/txAuditLog'
 import { supabase } from '../lib/supabaseClient'
 
 const TYPE_CONFIG = {
@@ -81,6 +82,7 @@ export default function TransactionDetailsModal({
   if (!isOpen || !transaction) return null
 
   const audit = getTransactionAuditResult(transaction)
+  const auditHistory = getTransactionAuditLogs(transaction.user_id, transaction.id)
 
   const handleApplyAiFix = async (suggestedName) => {
     if (!transaction.id || isFixing) return
@@ -133,7 +135,7 @@ export default function TransactionDetailsModal({
     : (transaction.note || '')
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Transaction Details">
+    <Modal isOpen={isOpen} onClose={onClose} title="Transaction Details" variant="drawer">
       <div className="space-y-5">
         {/* Top Header Card */}
         <div className="p-4 rounded-2xl bg-gradient-to-br from-gray-50 to-slate-100 dark:from-slate-800/60 dark:to-slate-900 border border-gray-100 dark:border-slate-800 flex items-center justify-between gap-4">
@@ -306,6 +308,30 @@ export default function TransactionDetailsModal({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Audit History */}
+        {auditHistory.length > 0 && (
+          <div className="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Edit &amp; Audit History ({auditHistory.length})
+            </h3>
+            <div className="space-y-1.5 max-h-28 overflow-y-auto pr-1">
+              {auditHistory.map((log) => (
+                <div key={log.id} className="text-[11px] flex items-start justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <div>
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">{log.action}</span>
+                    {log.changes && log.changes.length > 0 && (
+                      <span className="ml-1.5 text-slate-500 dark:text-slate-400">
+                        ({log.changes.map((c) => `${c.field}: ${c.from ?? '—'} → ${c.to ?? '—'}`).join(', ')})
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-400 whitespace-nowrap">{formatDate(log.timestamp)}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

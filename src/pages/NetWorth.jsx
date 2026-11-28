@@ -8,6 +8,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import { formatCurrency, formatCurrencyShort } from '../utils/formatCurrency'
 import savedGrowwData from '../data/groww_holdings.json'
 import { enrichFundsWithCachedNavs, checkAndInvalidateMfCache } from '../utils/mfApi'
+import { calculateTrueNetWorth } from '../utils/financialMathCore'
 import FdRdTrackerModal from '../components/FdRdTrackerModal'
 
 import {
@@ -59,7 +60,7 @@ const ASSET_TYPES = [
 
 const PALETTE = ['#10b981', '#3b82f6', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4', '#6366f1']
 
-export default function NetWorth() {
+export default function NetWorth({ isEmbedded = false }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -150,11 +151,13 @@ export default function NetWorth() {
     setTimeout(() => setSuccess(''), 4000)
   }
 
-  // Calculations
+  // Calculations via Centralized Financial Math Core
   const customAssetsTotal = customAssets.reduce((s, a) => s + parseFloat(a.value || 0), 0)
-  const totalAssets = mutualFundsTotal + customAssetsTotal
-  const totalLiabilities = debtsTotal
-  const netWorth = totalAssets - totalLiabilities
+  const { totalAssets, totalLiabilities, netWorth } = calculateTrueNetWorth({
+    mutualFundsValue: mutualFundsTotal,
+    customAssets: customAssetsTotal,
+    debtsOutstanding: debtsTotal,
+  })
 
   // Milestone target calculation
   const milestoneTargets = [100000, 250000, 500000, 1000000, 2500000, 5000000, 10000000]
@@ -231,7 +234,7 @@ export default function NetWorth() {
   }
 
   return (
-    <Layout title="Consolidated Net Worth Visualizer">
+    <Layout title="Consolidated Net Worth Visualizer" isEmbedded={isEmbedded}>
       {error && <div className="bg-red-50 text-red-700 text-xs p-3 rounded-lg mb-4">{error}</div>}
       {success && (
         <div className="bg-emerald-50 text-emerald-800 text-xs p-3 rounded-lg mb-4 flex items-center gap-2">

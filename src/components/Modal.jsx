@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { X } from 'lucide-react'
 
-export default function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-lg', isEmbedded = false }) {
+export default function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-lg', isEmbedded = false, variant = 'modal' }) {
   // Close on Escape key
   useEffect(() => {
     if (!isOpen || isEmbedded) return
@@ -23,22 +23,30 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
   if (!isOpen) return null
   if (isEmbedded) return <div className="w-full">{children}</div>
 
+  const isDrawer = variant === 'drawer'
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className={`fixed inset-0 z-50 flex ${isDrawer ? 'justify-end' : 'items-center justify-center p-4'}`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity duration-200 ease-out"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Modal panel */}
-      <div className={`relative bg-white dark:bg-slate-900 dark:border dark:border-slate-800 text-gray-900 dark:text-slate-100 rounded-3xl sm:rounded-2xl shadow-2xl w-full ${maxWidth} max-h-[92vh] sm:max-h-[90vh] flex flex-col animate-in fade-in zoom-in-95 duration-150`}>
+      {/* Modal / Slide-Over Drawer Panel */}
+      <div
+        className={`relative bg-white dark:bg-slate-900 dark:border dark:border-slate-800 text-gray-900 dark:text-slate-100 shadow-2xl w-full flex flex-col ${
+          isDrawer
+            ? `${maxWidth === 'max-w-lg' ? 'max-w-md sm:max-w-lg' : maxWidth} h-full sm:rounded-l-2xl border-l border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-200 ease-out`
+            : `${maxWidth} rounded-3xl sm:rounded-2xl max-h-[92vh] sm:max-h-[90vh] animate-in fade-in zoom-in-95 duration-150`
+        }`}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-slate-800 flex-shrink-0">
           <h2 className="text-lg font-bold text-gray-900 dark:text-white">{title}</h2>

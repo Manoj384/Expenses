@@ -143,7 +143,7 @@ function advanceDateByRecurrence(dateStr, recurrence) {
   return `${nextY}-${nextM}-${nextD}`
 }
 
-export default function Reminders() {
+export default function Reminders({ isEmbedded = false }) {
   const { user } = useAuth()
   const storageKey = `ft_reminders_${user?.id || 'guest'}`
   const todayStr = today()
@@ -570,7 +570,7 @@ export default function Reminders() {
   const completedCount = reminders.filter((r) => r.completed).length
 
   return (
-    <Layout title="Reminders & Clock Alarms">
+    <Layout title="Reminders & Clock Alarms" isEmbedded={isEmbedded}>
       {postTxSuccess && (
         <div className="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs px-4 py-3 rounded-xl mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">

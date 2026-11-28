@@ -15,20 +15,11 @@ const Login        = lazy(() => import('./pages/Login'))
 const Signup       = lazy(() => import('./pages/Signup'))
 const Dashboard    = lazy(() => import('./pages/Dashboard'))
 const Transactions = lazy(() => import('./pages/Transactions'))
-const PastExpenses = lazy(() => import('./pages/PastExpenses'))
-const MutualFunds  = lazy(() => import('./pages/MutualFunds'))
-const NetWorth     = lazy(() => import('./pages/NetWorth'))
-const Goals        = lazy(() => import('./pages/Goals'))
-const Budgets      = lazy(() => import('./pages/Budgets'))
-const SIPs         = lazy(() => import('./pages/SIPs'))
-const Debts        = lazy(() => import('./pages/Debts'))
-const Statements   = lazy(() => import('./pages/Statements'))
+const PlanningPage = lazy(() => import('./pages/PlanningPage'))
+const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage'))
 const Reports      = lazy(() => import('./pages/Reports'))
-const Splitwise    = lazy(() => import('./pages/Splitwise'))
-const BillReminders = lazy(() => import('./pages/BillReminders'))
-const Reminders    = lazy(() => import('./pages/Reminders'))
 const AiCopilotPage = lazy(() => import('./pages/AiCopilotPage'))
-const FinancialPlanningPage = lazy(() => import('./pages/FinancialPlanningPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const SharedTripPage = lazy(() => import('./pages/SharedTripPage'))
 
 function ProtectedRoute({ children }) {
@@ -67,23 +58,29 @@ function AppRoutes() {
         <Route path="/shared-trip/:shareToken" element={<SharedTripPage />} />
         <Route path="/splitwise/share/:shareToken" element={<SharedTripPage />} />
 
+        {/* 6 Primary Sections + Secondary Settings */}
         <Route path="/"                   element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/dashboard"          element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-        <Route path="/ai-copilot"         element={<ProtectedRoute><AiCopilotPage /></ProtectedRoute>} />
-        <Route path="/financial-planning" element={<ProtectedRoute><FinancialPlanningPage /></ProtectedRoute>} />
         <Route path="/transactions"       element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
-        <Route path="/reminders"          element={<ProtectedRoute><Reminders /></ProtectedRoute>} />
-        <Route path="/mutual-funds"       element={<ProtectedRoute><MutualFunds /></ProtectedRoute>} />
-        <Route path="/net-worth"          element={<ProtectedRoute><NetWorth /></ProtectedRoute>} />
-        <Route path="/goals"              element={<ProtectedRoute><Goals /></ProtectedRoute>} />
-        <Route path="/budgets"            element={<ProtectedRoute><Budgets /></ProtectedRoute>} />
-        <Route path="/splitwise"          element={<ProtectedRoute><Splitwise /></ProtectedRoute>} />
-        <Route path="/bills"              element={<ProtectedRoute><BillReminders /></ProtectedRoute>} />
-        <Route path="/past-expenses"      element={<ProtectedRoute><PastExpenses /></ProtectedRoute>} />
-        <Route path="/sips"               element={<ProtectedRoute><SIPs /></ProtectedRoute>} />
-        <Route path="/debts"              element={<ProtectedRoute><Debts /></ProtectedRoute>} />
-        <Route path="/statements"         element={<ProtectedRoute><Statements /></ProtectedRoute>} />
+        <Route path="/planning"           element={<ProtectedRoute><PlanningPage /></ProtectedRoute>} />
+        <Route path="/investments"        element={<ProtectedRoute><InvestmentsPage /></ProtectedRoute>} />
         <Route path="/reports"            element={<ProtectedRoute><Reports /></ProtectedRoute>} />
+        <Route path="/ai-copilot"         element={<ProtectedRoute><AiCopilotPage /></ProtectedRoute>} />
+        <Route path="/settings"           element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+
+        {/* Backward-Compatible Aliases Mapped Directly into Consolidated Hubs */}
+        <Route path="/past-expenses"      element={<ProtectedRoute><Transactions initialTab="archive" /></ProtectedRoute>} />
+        <Route path="/statements"         element={<ProtectedRoute><Transactions initialTab="statements" /></ProtectedRoute>} />
+        <Route path="/budgets"            element={<ProtectedRoute><PlanningPage initialTab="budgets" /></ProtectedRoute>} />
+        <Route path="/goals"              element={<ProtectedRoute><PlanningPage initialTab="goals" /></ProtectedRoute>} />
+        <Route path="/debts"              element={<ProtectedRoute><PlanningPage initialTab="debts" /></ProtectedRoute>} />
+        <Route path="/bills"              element={<ProtectedRoute><PlanningPage initialTab="bills" initialRemindersMode="bills" /></ProtectedRoute>} />
+        <Route path="/reminders"          element={<ProtectedRoute><PlanningPage initialTab="bills" initialRemindersMode="reminders" /></ProtectedRoute>} />
+        <Route path="/splitwise"          element={<ProtectedRoute><PlanningPage initialTab="splitwise" /></ProtectedRoute>} />
+        <Route path="/mutual-funds"       element={<ProtectedRoute><InvestmentsPage initialTab="portfolio" /></ProtectedRoute>} />
+        <Route path="/sips"               element={<ProtectedRoute><InvestmentsPage initialTab="sips" /></ProtectedRoute>} />
+        <Route path="/net-worth"          element={<ProtectedRoute><InvestmentsPage initialTab="net-worth" /></ProtectedRoute>} />
+        <Route path="/financial-planning" element={<ProtectedRoute><Reports initialTab="planning" /></ProtectedRoute>} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

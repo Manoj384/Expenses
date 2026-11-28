@@ -36,7 +36,7 @@ import {
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
-import AiReceiptScannerModal from '../components/AiReceiptScannerModal'
+import ReceiptScannerModal from '../components/ReceiptScannerModal'
 import ReceiptPreviewModal from '../components/ReceiptPreviewModal'
 import SplitwisePrintableSummaryModal from '../components/SplitwisePrintableSummaryModal'
 import LoadingSpinner from '../components/LoadingSpinner'
@@ -2147,7 +2147,7 @@ export default function SharedTripPage() {
       </Modal>
 
       {/* 7. AI RECEIPT SCANNER MODAL */}
-      <AiReceiptScannerModal
+      <ReceiptScannerModal
         isOpen={showAiScannerModal}
         onClose={() => setShowAiScannerModal(false)}
         onApplyExtracted={handleApplyAiScan}

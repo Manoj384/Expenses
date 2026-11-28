@@ -1,18 +1,34 @@
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || 'https://placeholder.supabase.co'
-const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY) || 'placeholder-anon-key'
+const isBrowser = typeof window !== 'undefined'
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase environment variables. Please check your .env file.')
+function readEnvVar(key) {
+  if (typeof import.meta !== 'undefined' && import.meta.env?.[key]) {
+    return import.meta.env[key]
+  }
+  if (typeof process !== 'undefined' && process.env?.[key]) {
+    return process.env[key]
+  }
+  return ''
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-    storageKey: 'sb-finance-auth-token',
-    storage: typeof window !== 'undefined' ? window.localStorage : undefined,
-  },
-})
+const supabaseUrl = readEnvVar('VITE_SUPABASE_URL')
+const supabaseAnonKey = readEnvVar('VITE_SUPABASE_ANON_KEY')
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey)
+
+if (isBrowser && !isSupabaseConfigured) {
+  throw new Error('Missing Supabase environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Please check your .env file.')
+}
+
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        storageKey: 'sb-finance-auth-token',
+        storage: isBrowser ? window.localStorage : undefined,
+      },
+    })
+  : null

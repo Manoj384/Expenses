@@ -6,10 +6,11 @@ import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import SplitwiseStatementModal from '../components/SplitwiseStatementModal'
 import SplitwisePrintableSummaryModal from '../components/SplitwisePrintableSummaryModal'
-import AiReceiptScannerModal from '../components/AiReceiptScannerModal'
+import ReceiptScannerModal from '../components/ReceiptScannerModal'
 import ReceiptPreviewModal from '../components/ReceiptPreviewModal'
 import ShareTripModal from '../components/ShareTripModal'
 import { publishOrSyncSharedGroup, fetchSharedGroupByToken, updateSharedTripData } from '../features/splitwise/api/sharedTripService'
+import { computeNetBalances, simplifyDebts } from '../features/splitwise/utils/splitwiseCalculations'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, today } from '../utils/dateUtils'
 import { SUPPORTED_CURRENCIES, convertToInr } from '../utils/currencyConverter'
@@ -164,7 +165,7 @@ const DEFAULT_GROUPS = [
   },
 ]
 
-export default function Splitwise() {
+export default function Splitwise({ isEmbedded = false }) {
   const { user } = useAuth()
   const storageGroupsKey = `ft_splitwise_groups_${user?.id || 'guest'}`
   const storageFriendsKey = `ft_splitwise_friends_${user?.id || 'guest'}`
@@ -596,73 +597,15 @@ export default function Splitwise() {
     }
   }, [groups, friends])
 
-  // Active Group specific calculation
+  // Active Group specific calculation (delegates to shared splitwiseCalculations)
   const activeGroupBalanceDetails = useMemo(() => {
     if (!activeGroup) return { totalSpend: 0, netBalances: {}, debts: [] }
 
     const members = activeGroup.members || []
     const expenses = activeGroup.expenses || []
     const settlements = activeGroup.settlements || []
-
-    let totalSpend = 0
-    const netBalances = {}
-    members.forEach(m => { netBalances[m.id] = 0 })
-
-    expenses.forEach(exp => {
-      const amt = parseFloat(exp.amount) || 0
-      totalSpend += amt
-
-      if (exp.payer_mode === 'multiple' && exp.paid_by && typeof exp.paid_by === 'object') {
-        Object.entries(exp.paid_by).forEach(([pId, pAmt]) => {
-          if (netBalances[pId] !== undefined) netBalances[pId] += parseFloat(pAmt) || 0
-        })
-      } else if (exp.paid_by_id && netBalances[exp.paid_by_id] !== undefined) {
-        netBalances[exp.paid_by_id] += amt
-      }
-
-      Object.entries(exp.shares || {}).forEach(([mId, share]) => {
-        if (netBalances[mId] !== undefined) netBalances[mId] -= parseFloat(share) || 0
-      })
-    })
-
-    settlements.forEach(s => {
-      const amt = parseFloat(s.amount) || 0
-      if (netBalances[s.from_id] !== undefined) netBalances[s.from_id] += amt
-      if (netBalances[s.to_id] !== undefined) netBalances[s.to_id] -= amt
-    })
-
-    const creditors = []
-    const debtors = []
-
-    Object.entries(netBalances).forEach(([memberId, bal]) => {
-      const rounded = Math.round(bal * 100) / 100
-      if (rounded > 0.5) creditors.push({ id: memberId, amount: rounded })
-      else if (rounded < -0.5) debtors.push({ id: memberId, amount: -rounded })
-    })
-
-    creditors.sort((a, b) => b.amount - a.amount)
-    debtors.sort((a, b) => b.amount - a.amount)
-
-    const debts = []
-    let i = 0, j = 0
-    while (i < debtors.length && j < creditors.length) {
-      const d = debtors[i]
-      const c = creditors[j]
-      const settleAmount = Math.min(d.amount, c.amount)
-
-      if (settleAmount > 0.5) {
-        debts.push({
-          from: members.find(m => m.id === d.id) || { id: d.id, name: 'Unknown' },
-          to: members.find(m => m.id === c.id) || { id: c.id, name: 'Unknown' },
-          amount: Math.round(settleAmount * 100) / 100,
-        })
-      }
-
-      d.amount -= settleAmount
-      c.amount -= settleAmount
-      if (d.amount < 0.5) i++
-      if (c.amount < 0.5) j++
-    }
+    const { netBalances, totalSpend } = computeNetBalances(members, expenses, settlements)
+    const debts = simplifyDebts(netBalances, members, 0.5)
 
     return { totalSpend, netBalances, debts }
   }, [activeGroup])
@@ -1557,7 +1500,7 @@ export default function Splitwise() {
   }, [])
 
   return (
-    <Layout title="Splitwise & Group Expenses">
+    <Layout title="Splitwise & Group Expenses" isEmbedded={isEmbedded}>
       {/* Notifications / Alerts */}
       {error && (
         <div className="bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs p-3 rounded-xl mb-4 flex items-center justify-between">
@@ -3507,7 +3450,7 @@ export default function Splitwise() {
       </Modal>
 
       {/* --- AI RECEIPT SCANNER MODAL --- */}
-      <AiReceiptScannerModal
+      <ReceiptScannerModal
         isOpen={showAiScannerModal}
         onClose={() => setShowAiScannerModal(false)}
         onApplyExtracted={handleApplyAiScan}
