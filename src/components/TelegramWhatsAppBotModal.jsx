@@ -316,75 +316,14 @@ export default function TelegramWhatsAppBotModal({ isOpen, onClose, isEmbedded =
     '/networth',
   ]
 
-  const webhookCodeSnippet = `// Use the maintained supabase/functions/telegram-bot function.
-// It requires TELEGRAM_WEBHOOK_SECRET, TELEGRAM_ALLOWED_CHAT_ID,
-// and TELEGRAM_FINANCE_USER_ID server secrets.
-// Never place Telegram bot tokens in browser storage.
+  const webhookCodeSnippet = `# Deploy the maintained server-side Edge Function (see docs/telegram-bot-deployment.md):
+npx supabase secrets set \\
+  TELEGRAM_BOT_TOKEN="<your_telegram_bot_token>" \\
+  TELEGRAM_WEBHOOK_SECRET="<strong_random_secret>" \\
+  TELEGRAM_ALLOWED_CHAT_ID="<your_numeric_chat_id>" \\
+  TELEGRAM_FINANCE_USER_ID="<your_supabase_auth_user_uuid>"
 
-// Legacy example (do not deploy as-is):
-// Supabase Edge Function / Cloudflare Worker: telegram-webhook.ts
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
-
-const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN")!
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-
-serve(async (req) => {
-  try {
-    const update = await req.json()
-    const message = update.message
-    if (!message || !message.text) return new Response("OK")
-
-    const chatId = message.chat.id
-    const text = message.text.trim()
-
-    // 1. Handle /portfolio query
-    if (text === "/portfolio" || text === "/nav") {
-      const { data: funds } = await supabase.from("mutual_funds").select("*")
-      const totalVal = (funds || []).reduce((s, f) => s + Number(f.current_value || 0), 0)
-      const totalInv = (funds || []).reduce((s, f) => s + Number(f.invested_amount || 0), 0)
-      
-      await fetch(\`https://api.telegram.org/bot\${BOT_TOKEN}/sendMessage\`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: \`📈 *Portfolio Value:* ₹\${totalVal.toLocaleString('en-IN')}\\nInvested: ₹\${totalInv.toLocaleString('en-IN')}\\nProfit: ₹\${(totalVal - totalInv).toLocaleString('en-IN')}\`,
-          parse_mode: "Markdown"
-        })
-      })
-      return new Response("OK")
-    }
-
-    // 2. Parse & Log Expense (e.g. "Spent 350 for dinner")
-    const amtMatch = text.match(/\\b(\\d+)\\b/)
-    if (amtMatch) {
-      const amount = parseFloat(amtMatch[1])
-      await supabase.from("transactions").insert({
-        amount: amount,
-        type: text.toLowerCase().includes("salary") ? "income" : "expense",
-        note: text,
-        date: new Date().toISOString().split("T")[0]
-      })
-
-      await fetch(\`https://api.telegram.org/bot\${BOT_TOKEN}/sendMessage\`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: \`✅ Logged ₹\${amount} successfully!\`
-        })
-      })
-    }
-
-    return new Response("OK")
-  } catch (err) {
-    return new Response(String(err), { status: 500 })
-  }
-})`
+npx supabase functions deploy telegram-bot --no-verify-jwt`
 
   return (
     <Modal isOpen={isOpen} isEmbedded={isEmbedded} onClose={onClose} title="🤖 Telegram & WhatsApp Financial Bot" size="2xl">

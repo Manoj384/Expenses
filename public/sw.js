@@ -1,10 +1,12 @@
 /**
  * Service Worker for Finance Tracker — Wealth & AI Copilot
- * Provides offline caching, network-first strategy for dynamic assets,
- * and background push notification listeners for bill dues & budget alerts.
+ * Explicit caching rules:
+ * - Static hashed Vite assets (`/assets/*`) & icons: Cache-First with network update
+ * - HTML navigations: Network-First with `/index.html` offline fallback
+ * - Supabase / dynamic / API endpoints: Network-Only (never cached in CacheStorage)
  */
 
-const CACHE_NAME = 'finance-tracker-cache-v6'
+const CACHE_NAME = 'finance-tracker-cache-v7'
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -12,56 +14,89 @@ const STATIC_ASSETS = [
   '/favicon.svg',
 ]
 
-// Install Event: pre-cache static shell
+function isApiOrDynamicRequest(url, request) {
+  if (request.headers.has('authorization')) return true
+  const path = url.pathname
+  return (
+    path.startsWith('/rest/') ||
+    path.startsWith('/auth/') ||
+    path.startsWith('/functions/') ||
+    path.startsWith('/storage/') ||
+    path.startsWith('/api/')
+  )
+}
+
+function isImmutableStaticAsset(url) {
+  const path = url.pathname
+  return (
+    path.startsWith('/assets/') ||
+    path === '/manifest.json' ||
+    path === '/favicon.svg' ||
+    path === '/icons.svg' ||
+    path === '/pwa-192x192.png' ||
+    path === '/pwa-512x512.png'
+  )
+}
+
+// Install Event: pre-cache app shell
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(STATIC_ASSETS)
-    }).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting())
   )
 })
 
-// Activate Event: clean up obsolete caches
+// Activate Event: purge older cache versions
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
-      return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-      )
-    }).then(() => self.clients.claim())
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+    ).then(() => self.clients.claim())
   )
 })
 
-// Fetch Event: Network-first with cache fallback for HTML/CSS/JS
+// Fetch Event: explicit static vs navigation vs network-only separation
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return
   const url = new URL(event.request.url)
 
-  // Ignore chrome-extension, external analytics, or Supabase API endpoints
   if (!url.protocol.startsWith('http')) return
   if (url.origin !== self.location.origin) return
+  if (isApiOrDynamicRequest(url, event.request)) return
 
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        // Clone and update cache for same-origin static assets
-        if (response.status === 200 && url.origin === self.location.origin) {
-          const resClone = response.clone()
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, resClone)
-          })
-        }
-        return response
-      })
-      .catch(async () => {
-        const cached = await caches.match(event.request)
+  // 1. Static hashed Vite assets & icons: Cache-First
+  if (isImmutableStaticAsset(url)) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
         if (cached) return cached
-        if (event.request.headers.get('accept')?.includes('text/html')) {
-          return caches.match('/index.html')
-        }
-        return new Response('Offline - No cached version available', { status: 503, statusText: 'Offline' })
+        return fetch(event.request).then((response) => {
+          if (response.status === 200) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+          }
+          return response
+        })
       })
-  )
+    )
+    return
+  }
+
+  // 2. HTML Navigations: Network-First with shell fallback (never cache dynamic routes indiscriminately)
+  if (event.request.mode === 'navigate' || event.request.headers.get('accept')?.includes('text/html')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response.status === 200 && url.pathname === '/index.html') {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone))
+          }
+          return response
+        })
+        .catch(async () => {
+          const shell = await caches.match('/index.html')
+          return shell || new Response('Offline - Application shell unavailable', { status: 503, statusText: 'Offline' })
+        })
+    )
+  }
 })
 
 // Push Notification Event: handles incoming Web Push
@@ -81,13 +116,11 @@ self.addEventListener('push', (event) => {
     data: { url: data.url || '/' },
     actions: [
       { action: 'open', title: 'Open App' },
-      { action: 'dismiss', title: 'Dismiss' }
-    ]
+      { action: 'dismiss', title: 'Dismiss' },
+    ],
   }
 
-  event.waitUntil(
-    self.registration.showNotification(data.title, options)
-  )
+  event.waitUntil(self.registration.showNotification(data.title, options))
 })
 
 // Notification Click Event: opens the relevant page
@@ -99,7 +132,8 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
-        if (client.url === targetUrl && 'focus' in client) {
+        if (client.url.includes(self.location.origin) && 'focus' in client) {
+          client.navigate(targetUrl)
           return client.focus()
         }
       }

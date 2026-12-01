@@ -32,6 +32,9 @@ jobs:
       - name: Run Master End-to-End & Security Audit Suite
         run: npm run audit
 
+      - name: Audit Production Dependencies (High/Critical)
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run Production Bundle Build
         run: npm run build
         env:

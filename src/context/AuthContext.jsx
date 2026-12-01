@@ -3,6 +3,10 @@ import { supabase } from '../lib/supabaseClient'
 import { useToast } from './ToastContext'
 
 import { logger } from '../utils/logger.js'
+import {
+  clearOfflineQueueEncryptionKey,
+  enableOfflineQueueEncryptionForUser,
+} from '../utils/offlineSyncQueue.js'
 export const SESSION_EXPIRED_NOTICE_KEY = 'ft_session_expired_notice'
 const PRESERVED_UI_KEYS = new Set([
   'ft_theme',
@@ -15,6 +19,7 @@ const PRESERVED_UI_KEYS = new Set([
  * Removes sensitive user financial caches from web storage on sign-out while preserving pure UI settings.
  */
 export function clearSensitiveLocalCaches() {
+  clearOfflineQueueEncryptionKey({ clearFallbackMap: true })
   for (const storeName of ['localStorage', 'sessionStorage']) {
     try {
       const store = typeof window !== 'undefined' ? window[storeName] : null
@@ -77,6 +82,9 @@ export function AuthProvider({ children }) {
       } else {
         setSession(session)
         setUser(session?.user ?? null)
+        if (session?.user?.id) {
+          enableOfflineQueueEncryptionForUser(session.user.id).catch(() => {})
+        }
       }
       setLoading(false)
     })
@@ -86,7 +94,9 @@ export function AuthProvider({ children }) {
       // TOKEN_REFRESHED_FAILED fires when the 400 refresh_token error happens
       if (event === 'TOKEN_REFRESHED_FAILED' || event === 'SIGNED_OUT') {
         clearSensitiveLocalCaches()
-        supabase.auth.signOut().catch(() => {})
+        if (event === 'TOKEN_REFRESHED_FAILED') {
+          supabase.auth.signOut().catch(() => {})
+        }
         setSession(null)
         setUser(null)
         setLoading(false)
@@ -109,6 +119,9 @@ export function AuthProvider({ children }) {
       }
       setSession(session)
       setUser(session?.user ?? null)
+      if (session?.user?.id) {
+        enableOfflineQueueEncryptionForUser(session.user.id).catch(() => {})
+      }
       setLoading(false)
     })
 

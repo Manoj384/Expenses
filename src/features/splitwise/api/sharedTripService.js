@@ -364,3 +364,44 @@ export function getShareUrl(shareToken) {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'
   return `${origin}/shared-trip/${shareToken}`
 }
+
+/**
+ * Rotate a shared trip's public share_token via the authenticated shared-trip Edge Function.
+ * Migrates cached trip data and collaborator passcode state to the new token while revoking old caches.
+ */
+export async function rotateSharedTripToken(shareToken) {
+  if (!shareToken || shareToken === 'pending') {
+    throw new Error('Publish the trip first before rotating its share link.')
+  }
+
+  const { data, error } = await supabase.functions.invoke('shared-trip', {
+    body: { action: 'rotate_token', shareToken },
+  })
+  if (error || data?.error) {
+    throw new Error(data?.error || error?.message || 'Unable to rotate shared trip link.')
+  }
+
+  const rotatedGroup = data?.group
+  if (!rotatedGroup?.share_token) {
+    throw new Error('Server did not return a rotated share token.')
+  }
+
+  const nextToken = rotatedGroup.share_token
+  const existingCache = loadSharedTripCache(shareToken)
+  const existingPasscode = getSessionTripPasscode(shareToken)
+  clearSharedTripCache(shareToken)
+
+  const parsed = parseGroupMetadata(rotatedGroup.description)
+  const hydrated = {
+    ...(existingCache || {}),
+    ...rotatedGroup,
+    description: parsed.description,
+    activities: parsed.activities,
+    shareUrl: getShareUrl(nextToken),
+  }
+  saveSharedTripCache(nextToken, hydrated)
+  if (existingPasscode) {
+    saveSessionTripPasscode(nextToken, existingPasscode)
+  }
+  return hydrated
+}

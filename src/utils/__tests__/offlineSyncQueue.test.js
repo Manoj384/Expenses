@@ -2,9 +2,15 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   clearOfflineConflictLogs,
   clearOfflineQueue,
+  clearOfflineQueueEncryptionKey,
+  discardLockedOfflineMutation,
   drainOfflineQueue,
+  enableOfflineQueueEncryption,
+  enableOfflineQueueEncryptionForUser,
   enqueueOfflineMutation,
+  getLockedOfflineMutations,
   getOfflineConflictLogs,
+  getPendingOfflineMutations,
   getPendingQueueCount,
   mergeRecordFields,
 } from '../offlineSyncQueue'
@@ -160,5 +166,120 @@ describe('offlineSyncQueue 3-way field merge & conflict resolution', () => {
 
     const logs = getOfflineConflictLogs()
     expect(logs[0].strategy).toBe('remote-deleted-skipped')
+  })
+
+  it('encrypts queued payloads with WebCrypto AES-GCM when session key is enabled', async () => {
+    const enabled = await enableOfflineQueueEncryption('test-session-secret-1234')
+    expect(enabled).toBe(true)
+
+    await enqueueOfflineMutation({
+      id: 'mut-enc-1',
+      type: 'insert',
+      table: 'transactions',
+      payload: { user_id: 'u1', amount: 4500, note: 'Confidential salary bonus' },
+    })
+
+    const decrypted = await getPendingOfflineMutations()
+    expect(decrypted).toHaveLength(1)
+    expect(decrypted[0].encrypted).toBe(true)
+    expect(decrypted[0].encryptedEnvelope?.ciphertext).toBeTruthy()
+    expect(decrypted[0].payload.amount).toBe(4500)
+    expect(decrypted[0].payload.note).toBe('Confidential salary bonus')
+
+    clearOfflineQueueEncryptionKey({ clearFallbackMap: true })
+  })
+
+  it('survives simulated session reload / token refresh using stable per-user device key', async () => {
+    const enabled = await enableOfflineQueueEncryptionForUser('user-abc-123')
+    expect(enabled).toBe(true)
+
+    await enqueueOfflineMutation({
+      id: 'mut-refresh-1',
+      type: 'insert',
+      table: 'transactions',
+      payload: { id: 'tx-ref-1', user_id: 'user-abc-123', amount: 2200, note: 'Queued offline pre-refresh' },
+    })
+
+    // Simulate memory reset / token refresh cycle while device key remains persisted for user-abc-123
+    clearOfflineQueueEncryptionKey()
+    const reEnabled = await enableOfflineQueueEncryptionForUser('user-abc-123')
+    expect(reEnabled).toBe(true)
+
+    let insertedRow = null
+    const mockSupabase = {
+      from() {
+        return {
+          insert(row) {
+            insertedRow = row
+            return Promise.resolve({ data: [row], error: null })
+          },
+        }
+      },
+    }
+
+    const summary = await drainOfflineQueue(mockSupabase)
+    expect(summary.syncedCount).toBe(1)
+    expect(summary.lockedCount).toBe(0)
+    expect(summary.failedCount).toBe(0)
+    expect(insertedRow).toEqual([{
+      id: 'tx-ref-1',
+      user_id: 'user-abc-123',
+      amount: 2200,
+      note: 'Queued offline pre-refresh',
+    }])
+
+    clearOfflineQueueEncryptionKey({ clearFallbackMap: true })
+  })
+
+  it('locks undecryptable offline items cleanly without calling Supabase with null payload and supports discard', async () => {
+    await enableOfflineQueueEncryption('original-device-key-secret')
+
+    await enqueueOfflineMutation({
+      id: 'mut-locked-1',
+      type: 'insert',
+      table: 'transactions',
+      payload: { id: 'tx-locked', user_id: 'u1', amount: 999, note: 'Secret offline entry' },
+    })
+
+    // Simulate key loss / wrong device key so AES-GCM decryption fails
+    clearOfflineQueueEncryptionKey()
+    await enableOfflineQueueEncryption('different-rotated-or-lost-key')
+
+    const pendingRead = await getPendingOfflineMutations()
+    expect(pendingRead).toHaveLength(1)
+    expect(pendingRead[0].decryptionFailed).toBe(true)
+    expect(pendingRead[0].payload).toBeNull()
+
+    let supabaseMutated = false
+    const mockSupabase = {
+      from() {
+        return {
+          insert() {
+            supabaseMutated = true
+            return Promise.resolve({ error: null })
+          },
+          update() {
+            supabaseMutated = true
+            return { eq: () => Promise.resolve({ error: null }) }
+          },
+        }
+      },
+    }
+
+    const summary = await drainOfflineQueue(mockSupabase)
+    expect(supabaseMutated).toBe(false)
+    expect(summary.syncedCount).toBe(0)
+    expect(summary.lockedCount).toBe(1)
+
+    const lockedItems = await getLockedOfflineMutations()
+    expect(lockedItems).toHaveLength(1)
+    expect(lockedItems[0].id).toBe('mut-locked-1')
+    expect(lockedItems[0].status).toBe('locked_unrecoverable')
+    expect(await getPendingQueueCount()).toBe(0)
+
+    await discardLockedOfflineMutation('mut-locked-1')
+    expect(await getLockedOfflineMutations()).toHaveLength(0)
+
+    clearOfflineQueueEncryptionKey({ clearFallbackMap: true })
   })
 })

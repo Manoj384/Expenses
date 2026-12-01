@@ -1,13 +1,25 @@
 import { useState, useEffect } from 'react'
-import { Wifi, WifiOff, RefreshCw } from 'lucide-react'
+import { Wifi, WifiOff, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react'
+import {
+  discardLockedOfflineMutation,
+  getLockedOfflineMutations,
+} from '../utils/offlineSyncQueue'
 
 export default function NetworkStatusIndicator() {
   const [isOnline, setIsOnline] = useState(navigator.onLine)
   const [wasOffline, setWasOffline] = useState(false)
   const [updateAvailable, setUpdateAvailable] = useState(false)
   const [swReg, setSwReg] = useState(null)
+  const [lockedItems, setLockedItems] = useState([])
 
   useEffect(() => {
+    const refreshLocked = () => {
+      getLockedOfflineMutations()
+        .then((items) => setLockedItems(items))
+        .catch(() => {})
+    }
+    refreshLocked()
+
     const handleOnline = () => {
       setIsOnline(true)
       if (wasOffline) {
@@ -28,11 +40,13 @@ export default function NetworkStatusIndicator() {
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('pwa-update-available', handlePwaUpdate)
+    window.addEventListener('ft-offline-queue-change', refreshLocked)
 
     return () => {
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('pwa-update-available', handlePwaUpdate)
+      window.removeEventListener('ft-offline-queue-change', refreshLocked)
     }
   }, [wasOffline])
 
@@ -41,6 +55,33 @@ export default function NetworkStatusIndicator() {
       swReg.waiting.postMessage({ type: 'SKIP_WAITING' })
     }
     window.location.reload()
+  }
+
+  const handleDiscardLocked = async () => {
+    for (const item of lockedItems) {
+      await discardLockedOfflineMutation(item.id)
+    }
+    setLockedItems([])
+  }
+
+  if (lockedItems.length > 0) {
+    return (
+      <div
+        role="alert"
+        className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 bg-rose-100 text-rose-800 border border-rose-300 shadow-xs flex-shrink-0"
+        title="One or more locally cached offline mutations could not be decrypted after key reset. Re-enter those entries manually and discard locked items."
+      >
+        <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+        <span className="hidden sm:inline">{lockedItems.length} locked offline entry</span>
+        <button
+          type="button"
+          onClick={handleDiscardLocked}
+          className="text-[10px] font-bold bg-rose-600 hover:bg-rose-700 text-white px-2 py-0.5 rounded-full inline-flex items-center gap-1"
+        >
+          <Trash2 className="h-2.5 w-2.5" /> Discard
+        </button>
+      </div>
+    )
   }
 
   if (updateAvailable) {

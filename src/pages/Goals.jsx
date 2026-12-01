@@ -12,6 +12,7 @@ import { formatDate, formatTime, formatDateTime, today, currentTime } from '../u
 import { fireMilestoneConfetti } from '../utils/confetti'
 import { MAX_FINANCE_AMOUNT, createGoalSchema, goalContributionSchema, validateWithSchema } from '../utils/formSchemas'
 import { fetchGoalMetadataMap, upsertGoalMetadata } from '../features/goals/utils/goalMetadataSync'
+import { fetchGoalsWorkspaceData, saveGoalRecord, updateGoalCurrentAmount, deleteGoalRecord } from '../features/goals/api/goalRepository'
 import {
   Target,
   Plus,
@@ -184,23 +185,7 @@ export default function Goals({ isEmbedded = false }) {
     if (!user) return
     setError('')
     try {
-      const [goalsRes, sipsRes, pmRes, remoteMetaRes] = await Promise.allSettled([
-        supabase
-          .from('goals')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('sips')
-          .select('*')
-          .eq('user_id', user.id),
-        supabase
-          .from('payment_methods')
-          .select('id, name, type')
-          .eq('user_id', user.id)
-          .order('name'),
-        fetchGoalMetadataMap(user.id),
-      ])
+      const [goalsRes, sipsRes, pmRes, remoteMetaRes] = await fetchGoalsWorkspaceData(user.id)
 
       const remoteMeta = remoteMetaRes.status === 'fulfilled' ? remoteMetaRes.value : null
       if (remoteMeta) {
@@ -330,8 +315,7 @@ export default function Goals({ isEmbedded = false }) {
       if (editTarget?.id) {
         // Edit existing goal
         if (user && isUuid(editTarget.id)) {
-          const { error: updErr } = await supabase.from('goals').update(payload).eq('id', editTarget.id)
-          if (updErr) throw updErr
+          await saveGoalRecord({ editGoalId: editTarget.id, payload })
         }
         const updated = goals.map((g) =>
           g.id === editTarget.id ? { ...g, ...payload, notes: form.notes } : g
@@ -346,10 +330,9 @@ export default function Goals({ isEmbedded = false }) {
         // Create new goal
         let newId = generateSafeId()
         if (user) {
-          const { data, error: insErr } = await supabase.from('goals').insert(payload).select()
-          if (insErr) throw insErr
-          if (data?.[0]?.id) {
-            newId = data[0].id
+          const createdId = await saveGoalRecord({ editGoalId: null, payload })
+          if (createdId) {
+            newId = createdId
           }
         }
         savedId = newId
@@ -538,7 +521,7 @@ export default function Goals({ isEmbedded = false }) {
       // Update goal current_amount in Supabase if valid UUID
       if (user && isUuid(activeGoal.id)) {
         try {
-          await supabase.from('goals').update({ current_amount: newGoalCurrentAmount }).eq('id', activeGoal.id)
+          await updateGoalCurrentAmount(activeGoal.id, newGoalCurrentAmount)
           const latestGoalContribs = JSON.parse(localStorage.getItem('ft_goal_contributions') || '{}')[activeGoal.id] || []
           await upsertGoalMetadata({
             userId: user.id,
@@ -581,7 +564,7 @@ export default function Goals({ isEmbedded = false }) {
 
       if (user && isUuid(goalId)) {
         try {
-          await supabase.from('goals').update({ current_amount: newAmt }).eq('id', goalId)
+          await updateGoalCurrentAmount(goalId, newAmt)
         } catch {}
       }
 
@@ -623,7 +606,7 @@ export default function Goals({ isEmbedded = false }) {
     try {
       if (user && isUuid(deleteTarget.id)) {
         try {
-          await supabase.from('goals').delete().eq('id', deleteTarget.id)
+          await deleteGoalRecord(deleteTarget.id)
         } catch {}
       }
 

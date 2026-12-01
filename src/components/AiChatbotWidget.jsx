@@ -5,40 +5,40 @@ import { parseAiAppCommand } from '../utils/aiCommandRouter'
 import {
   Sparkles,
   Bot,
-  Send,
-  Mic,
-  MicOff,
   X,
   Maximize2,
   Minimize2,
   Settings,
   Trash2,
-  CheckCircle2,
   Plus,
-  ArrowRight,
   TrendingUp,
-  CreditCard,
-  Calendar,
-  Zap,
   HelpCircle,
   ShieldAlert,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react'
 import { askFinancialAdvisorAi } from '../utils/aiService'
 import { parseProposedTransaction } from '../utils/geminiAiService'
-import { calculateOperatingSummary } from '../utils/financialMathCore'
 import { parseVoiceExpense } from '../utils/voiceNlpParser'
 import { formatCurrency } from '../utils/formatCurrency'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import TransactionConfirmationCard from './TransactionConfirmationCard'
+import AiChatMessageList from '../features/ai/components/AiChatMessageList'
+import AiChatInputBar from '../features/ai/components/AiChatInputBar'
+import { fetchAiFinancialSnapshot } from '../features/ai/api/aiContextRepository'
 import { isAiPrivacyConsentEnabled } from '../utils/aiPrivacy'
 import { getOrFetchAiContext, invalidateAiContextCache } from '../utils/aiContextCache'
 import { today, toLocalDateString, startOfMonth as getStartOfMonth, endOfMonth as getEndOfMonth } from '../utils/dateUtils'
-
+import { safeStorageGet, safeStorageJsonGet, safeStorageJsonSet, safeStorageRemove, safeStorageSet } from '../utils/safeStorage'
 import { logger } from '../utils/logger.js'
+
+function DEFAULT_WELCOME_MSG() {
+  return {
+    id: 'welcome',
+    sender: 'ai',
+    text: '👋 **Hello! I am your AI Copilot & Voice Assistant** (like an intelligent Alexa for your finances and daily questions).\n\n✨ **What I can do:**\n• **General Queries:** Ask *"What time is it?"*, *"What is today\'s date?"*, *"Calculate 15% of 85,000"*\n• **Fast & Voice Expense Logging:** *"Spent ₹350 on petrol via GPay"*\n• **Live Portfolio & Spending:** *"Review my Mutual Fund portfolio"*, *"What did I spend on Food this month?"*\n\nHow can I help you today?',
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  }
+}
 function parseSipTargetQuery(text) {
   const lower = text.toLowerCase()
 
@@ -137,30 +137,57 @@ export default function AiChatbotWidget({ isEmbedded = false, initialPrompt = ''
   const [showSettings, setShowSettings] = useState(false)
   const [edgeError, setEdgeError] = useState(null)
   const [financialContext, setFinancialContext] = useState({})
-  const [chatHistory, setChatHistory] = useState(() => {
-    try {
-      const saved = localStorage.getItem('ft_ai_chat_history')
-      if (saved) return JSON.parse(saved)
-    } catch {}
-    return [
-      {
-        id: 'welcome',
-        sender: 'ai',
-        text: '👋 **Hello! I am your AI Copilot & Voice Assistant** (like an intelligent Alexa for your finances and daily questions).\n\n✨ **What I can do:**\n• **General Queries:** Ask *"What time is it?"*, *"What is today\'s date?"*, *"Calculate 15% of 85,000"*\n• **Fast & Voice Expense Logging:** *"Spent ₹350 on petrol via GPay"*\n• **Live Portfolio & Spending:** *"Review my Mutual Fund portfolio"*, *"What did I spend on Food this month?"*\n\nHow can I help you today?',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]
+  const persistOptInKey = user?.id ? `ft_ai_chat_persist_optin_${user.id}` : null
+  const scopedHistoryKey = user?.id ? `ft_ai_chat_history_${user.id}` : null
+
+  const [persistChatHistory, setPersistChatHistory] = useState(() => {
+    if (!persistOptInKey) return false
+    return safeStorageGet(persistOptInKey, 'ai_chat_optin') === 'true'
   })
+
+  const [chatHistory, setChatHistory] = useState(() => {
+    if (!user?.id) return [DEFAULT_WELCOME_MSG()]
+    const optIn = safeStorageGet(`ft_ai_chat_persist_optin_${user.id}`, 'ai_chat_optin') === 'true'
+    if (!optIn) return [DEFAULT_WELCOME_MSG()]
+    const saved = safeStorageJsonGet(`ft_ai_chat_history_${user.id}`, null, 'ai_chat_history')
+    return Array.isArray(saved) && saved.length > 0 ? saved : [DEFAULT_WELCOME_MSG()]
+  })
+  const skipNextPersistRef = useRef(false)
+
+  // Purge legacy un-scoped global key & hydrate user-scoped history ONLY when explicitly opted in
+  useEffect(() => {
+    safeStorageRemove('ft_ai_chat_history', 'legacy_ai_chat_cleanup')
+    skipNextPersistRef.current = true
+    if (!persistOptInKey || !scopedHistoryKey) {
+      setPersistChatHistory(false)
+      setChatHistory([DEFAULT_WELCOME_MSG()])
+      return
+    }
+    const optedIn = safeStorageGet(persistOptInKey, 'ai_chat_optin') === 'true'
+    setPersistChatHistory(optedIn)
+    if (optedIn) {
+      const saved = safeStorageJsonGet(scopedHistoryKey, null, 'ai_chat_history')
+      setChatHistory(Array.isArray(saved) && saved.length > 0 ? saved : [DEFAULT_WELCOME_MSG()])
+    } else {
+      setChatHistory([DEFAULT_WELCOME_MSG()])
+      safeStorageRemove(scopedHistoryKey, 'ai_chat_history_disabled_cleanup')
+    }
+  }, [persistOptInKey, scopedHistoryKey])
 
   const messagesEndRef = useRef(null)
   const recognitionRef = useRef(null)
 
-  // Sync chat history to localStorage
+  // Persist AI chat history strictly when user opted in (user-scoped only), never overwriting pre-hydration storage
   useEffect(() => {
-    try {
-      localStorage.setItem('ft_ai_chat_history', JSON.stringify(chatHistory.slice(-30)))
-    } catch {}
-  }, [chatHistory])
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false
+      return
+    }
+    if (!scopedHistoryKey) return
+    if (persistChatHistory) {
+      safeStorageJsonSet(scopedHistoryKey, chatHistory.slice(-30), 'ai_chat_history')
+    }
+  }, [chatHistory, persistChatHistory, scopedHistoryKey])
 
   // Scroll to bottom of chat
   const scrollToBottom = () => {
@@ -238,110 +265,14 @@ export default function AiChatbotWidget({ isEmbedded = false, initialPrompt = ''
           const endOfMonth = getEndOfMonth(now)
           const lastMonthStart = toLocalDateString(new Date(now.getFullYear(), now.getMonth() - 1, 1))
           const lastMonthEnd = toLocalDateString(new Date(now.getFullYear(), now.getMonth(), 0))
-
-          // 1. Transactions (This Month + Last Month) & Categories
-          const [{ data: txns }, { data: lastTxns }, { data: cats }] = await Promise.all([
-            supabase
-              .from('transactions')
-              .select('*, categories(name)')
-              .eq('user_id', user.id)
-              .gte('date', startOfMonth)
-              .lte('date', endOfMonth),
-            supabase
-              .from('transactions')
-              .select('*, categories(name)')
-              .eq('user_id', user.id)
-              .gte('date', lastMonthStart)
-              .lte('date', lastMonthEnd),
-            supabase
-              .from('categories')
-              .select('id, name, type')
-              .eq('user_id', user.id),
-          ])
-
-          const opSummary = calculateOperatingSummary({
-            transactions: txns || [],
-            categories: cats || [],
+          return fetchAiFinancialSnapshot({
+            userId: user.id,
+            displayName,
+            startOfMonth,
+            endOfMonth,
+            lastMonthStart,
+            lastMonthEnd,
           })
-          const lastOpSummary = calculateOperatingSummary({
-            transactions: lastTxns || [],
-            categories: cats || [],
-          })
-
-          const income = opSummary.totalIncome
-          const expense = opSummary.operatingExpenses
-
-          const catNameMap = new Map((cats || []).map((c) => [c.id, c.name]))
-          const buildCatSpend = (list) => {
-            const map = {}
-            ;(list || []).forEach((t) => {
-              if (t.type !== 'income' && t.type !== 'savings' && t.type !== 'transfer' && t.type !== 'investment') {
-                const amt = Number(t.amount) || 0
-                const cat = t.categories?.name || catNameMap.get(t.category_id) || 'Other'
-                map[cat] = (map[cat] || 0) + amt
-              }
-            })
-            return map
-          }
-          const categorySpend = buildCatSpend(txns)
-          const lastMonthCategorySpend = buildCatSpend(lastTxns)
-
-          // 2. Debts, SIPs, Mutual Funds, Goals in parallel
-          const [{ data: debts }, { data: sipsData }, { data: mfsData }, { data: goalsData }] = await Promise.all([
-            supabase.from('debts').select('*').eq('user_id', user.id),
-            supabase.from('sips').select('*').eq('user_id', user.id).eq('active', true),
-            supabase.from('mutual_funds').select('*').eq('user_id', user.id),
-            supabase.from('goals').select('*').eq('user_id', user.id),
-          ])
-
-          let totalDebt = 0
-          if (debts) {
-            debts.forEach((d) => {
-              totalDebt += Number(d.outstanding) || 0
-            })
-          }
-
-          const sipsList = sipsData || []
-          const mfList = mfsData || []
-
-          let totalMfValue = 0
-          let totalMfGain = 0
-          mfList.forEach((mf) => {
-            const curVal = Number(mf.current_value) || (Number(mf.units || 0) * Number(mf.current_nav || mf.nav || 0))
-            const invVal = Number(mf.invested_amount) || (Number(mf.units || 0) * Number(mf.avg_nav || mf.nav || 0))
-            totalMfValue += curVal
-            totalMfGain += (curVal - invVal)
-          })
-
-          const goalsList = goalsData || []
-          const goalsCount = goalsList.length
-          const goalsTarget = goalsList.reduce((sum, g) => sum + (Number(g.target_amount) || 0), 0)
-
-          const netSavings = income - expense
-          const savingsRate = income > 0 ? Math.round((netSavings / income) * 100) : 0
-
-          return {
-            userName: displayName,
-            monthIncome: income,
-            monthExpense: expense,
-            lastMonthIncome: lastOpSummary.totalIncome,
-            lastMonthExpense: lastOpSummary.operatingExpenses,
-            lastMonthCategorySpend,
-            netSavings,
-            savingsRate,
-            totalDebt,
-            activeSips: sipsList.length,
-            sipsList,
-            debtsList: debts || [],
-            totalMfValue,
-            totalMfGain,
-            mfList,
-            goalsCount,
-            goalsTarget,
-            goalsList,
-            categorySpend,
-            recentTxns: txns || [],
-          }
         },
       })
       setFinancialContext(ctx)
@@ -946,7 +877,22 @@ export default function AiChatbotWidget({ isEmbedded = false, initialPrompt = ''
       },
     ]
     setChatHistory(welcome)
-    localStorage.removeItem('ft_ai_chat_history')
+    safeStorageRemove('ft_ai_chat_history', 'legacy_ai_chat_clear')
+    if (scopedHistoryKey) {
+      safeStorageRemove(scopedHistoryKey, 'ai_chat_clear')
+    }
+  }
+
+  const handleTogglePersistHistory = (checked) => {
+    setPersistChatHistory(checked)
+    if (persistOptInKey) {
+      safeStorageSet(persistOptInKey, String(checked), 'ai_chat_optin')
+    }
+    if (!checked && scopedHistoryKey) {
+      safeStorageRemove(scopedHistoryKey, 'ai_chat_optout_wipe')
+    } else if (checked && scopedHistoryKey) {
+      safeStorageJsonSet(scopedHistoryKey, chatHistory.slice(-30), 'ai_chat_optin_seed')
+    }
   }
 
   const shouldRender = isEmbedded || isOpen
@@ -1030,6 +976,17 @@ export default function AiChatbotWidget({ isEmbedded = false, initialPrompt = ''
               <p className="text-[11px] leading-relaxed text-gray-600 dark:text-slate-300">
                 AI requests are sent through the authenticated server gateway. Provider API keys are never stored in this browser.
               </p>
+              <label className="flex items-start gap-2 cursor-pointer text-[11px] text-gray-700 dark:text-slate-200 select-none">
+                <input
+                  type="checkbox"
+                  checked={persistChatHistory}
+                  onChange={(e) => handleTogglePersistHistory(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>
+                  <strong>Store chat history on this device</strong> (disabled by default for financial privacy; cleared automatically on sign-out)
+                </span>
+              </label>
               <button
                 onClick={() => setShowSettings(false)}
                 className="px-2.5 py-1 rounded-lg text-gray-500 hover:bg-gray-200 dark:hover:bg-slate-700"
@@ -1069,162 +1026,24 @@ export default function AiChatbotWidget({ isEmbedded = false, initialPrompt = ''
             </div>
           )}
 
-          {/* Chat Messages Area */}
-          <div className="flex-1 p-3.5 space-y-3.5 overflow-y-auto bg-gray-50/50 dark:bg-slate-950/50 text-xs">
-            {chatHistory.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex gap-2.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                {msg.sender === 'ai' && (
-                  <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white flex-shrink-0 shadow-xs mt-0.5">
-                    <Bot className="h-4 w-4" />
-                  </div>
-                )}
+          <AiChatMessageList
+            chatHistory={chatHistory}
+            loading={loading}
+            savingProposalId={savingProposalId}
+            onConfirmProposal={handleConfirmProposal}
+            onDismissProposal={handleDismissProposal}
+            messagesEndRef={messagesEndRef}
+          />
 
-                <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed shadow-xs ${
-                    msg.sender === 'user'
-                      ? 'bg-blue-600 text-white rounded-tr-xs'
-                      : 'bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 border border-gray-100 dark:border-slate-700/80 rounded-tl-xs'
-                  }`}
-                >
-                  {/* Markdown-style content rendering */}
-                  <div className="space-y-1.5 whitespace-pre-wrap">
-                    {msg.text.split('\n').map((line, idx) => {
-                      if (!line.trim()) return <div key={idx} className="h-1" />
-                      // Render only known markdown syntax as React nodes. Raw HTML stays text.
-                      const parts = line.split(/(\*\*[^*]+\*\*)/g)
-                      return (
-                        <p key={idx} className="leading-relaxed">
-                          {parts.map((part, partIndex) =>
-                            part.startsWith('**') && part.endsWith('**')
-                              ? <strong key={partIndex}>{part.slice(2, -2)}</strong>
-                              : <span key={partIndex}>{part}</span>,
-                          )}
-                        </p>
-                      )
-                    })}
-                  </div>
-
-                  {/* Two-Step Confirmation Card for AI Proposed Actions */}
-                  {msg.proposal && !msg.proposalConfirmed && !msg.proposalDismissed && (
-                    <TransactionConfirmationCard
-                      proposal={msg.proposal}
-                      onConfirm={(data, actionType) => handleConfirmProposal(msg.id, data, actionType)}
-                      onCancel={() => handleDismissProposal(msg.id)}
-                      loading={savingProposalId === msg.id}
-                    />
-                  )}
-
-                  {msg.proposalDismissed && (
-                    <div className="mt-2 text-[11px] text-slate-400 italic">
-                      Draft cancelled — nothing was saved to database.
-                    </div>
-                  )}
-
-                  {/* Interactive Action Card after confirmation & save */}
-                  {msg.isAction && msg.transaction && (
-                    <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between">
-                      <div>
-                        <div className="font-bold text-[11px] text-emerald-900 dark:text-emerald-200">
-                          {msg.transaction.description}
-                        </div>
-                        <div className="text-[10px] text-emerald-700 dark:text-emerald-300">
-                          {formatCurrency(msg.transaction.amount)} • {msg.transaction.category}
-                        </div>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-600 text-white">
-                        Confirmed & Saved
-                      </span>
-                    </div>
-                  )}
-
-                  <div
-                    className={`text-[9px] mt-1 text-right ${
-                      msg.sender === 'user' ? 'text-blue-100' : 'text-gray-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {msg.timestamp}
-                  </div>
-                </div>
-              </div>
-            ))}
-
-            {loading && (
-              <div className="flex items-center gap-2 text-gray-500 dark:text-slate-400 text-xs pl-9">
-                <div className="flex gap-1">
-                  <span className="h-2 w-2 bg-blue-600 rounded-full animate-bounce"></span>
-                  <span className="h-2 w-2 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.2s]"></span>
-                  <span className="h-2 w-2 bg-purple-600 rounded-full animate-bounce [animation-delay:0.4s]"></span>
-                </div>
-                <span>Analyzing finance data...</span>
-              </div>
-            )}
-
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Quick Prompts Carousel */}
-          <div className="px-3 py-1.5 bg-gray-100/80 dark:bg-slate-850 border-t border-gray-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-shrink-0">
-            {QUICK_PROMPTS.map((qp, i) => (
-              <button
-                key={i}
-                onClick={() => handleSendMessage(qp.prompt)}
-                disabled={loading}
-                className="whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-medium bg-white dark:bg-slate-800 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 transition-colors shadow-2xs"
-              >
-                {qp.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Input & Voice Bar */}
-          <div className="p-3 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 flex-shrink-0">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                handleSendMessage()
-              }}
-              className="flex items-center gap-2"
-            >
-              <div className="relative flex-1">
-                <input
-                  type="text"
-                  value={inputMessage}
-                  onChange={(e) => setInputMessage(e.target.value)}
-                  placeholder="Ask a question or type 'Spent ₹350 on fuel'..."
-                  disabled={loading}
-                  className="w-full pl-3 pr-9 py-2 rounded-xl text-xs bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-                />
-
-                {/* Voice Dictation Mic Button */}
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  className={`absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg transition-colors ${
-                    isListening
-                      ? 'bg-rose-500 text-white animate-pulse'
-                      : 'text-gray-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400'
-                  }`}
-                  title={isListening ? 'Listening... click to stop' : 'Voice Dictate'}
-                  aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
-                >
-                  {isListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={!inputMessage.trim() || loading}
-                className="p-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs transition-colors"
-                title="Send Message"
-                aria-label="Send message"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </form>
-          </div>
+          <AiChatInputBar
+            quickPrompts={QUICK_PROMPTS}
+            inputMessage={inputMessage}
+            setInputMessage={setInputMessage}
+            loading={loading}
+            isListening={isListening}
+            onToggleMic={toggleMic}
+            onSendMessage={handleSendMessage}
+          />
         </div>
       )}
     </>

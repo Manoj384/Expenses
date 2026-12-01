@@ -66,6 +66,7 @@ export default function SplitwiseModals({ state }) {
     showShareModal,
     setShowShareModal,
     activeShareGroup,
+    setActiveShareGroup,
     groupForm,
     setGroupForm,
     friendForm,
@@ -978,6 +979,21 @@ export default function SplitwiseModals({ state }) {
             await publishOrSyncSharedGroup({ ...activeGroup, budget: newBudget }, user?.id)
             flash(`Trip budget set to ${formatCurrency(newBudget)}!`)
           }
+        }}
+        onTokenRotated={async (rotatedGroup, previousToken) => {
+          const targetId = rotatedGroup?.id || (activeShareGroup || activeGroup)?.id
+          const updated = groups.map(g =>
+            (g.id === targetId || (previousToken && g.share_token === previousToken))
+              ? { ...g, share_token: rotatedGroup.share_token }
+              : g
+          )
+          saveGroups(updated)
+          setActiveShareGroup(prev =>
+            prev && (prev.id === targetId || (previousToken && prev.share_token === previousToken))
+              ? { ...prev, share_token: rotatedGroup.share_token }
+              : prev
+          )
+          flash('Share link rotated! Previous link is now revoked.')
         }}
       />}</Suspense>
     </>

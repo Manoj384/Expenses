@@ -2,6 +2,10 @@ import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import {
+  fetchDashboardWorkspaceData,
+  fetchDashboardRpcSummaries,
+} from '../features/dashboard/api/dashboardRepository'
 import Layout from '../components/Layout'
 import SkeletonPage from '../components/SkeletonLoader'
 import EmptyState from '../components/EmptyState'
@@ -143,104 +147,22 @@ export default function Dashboard() {
     setLoading(true)
     setError('')
     try {
-      const [
+      const {
         sipRes,
         debtRes,
         recentRes,
         upcomingRes,
         mfRes,
-        allTxRes,
+        trendTxRes,
         catRes,
         assetRes,
         budgetRes,
         billRes,
-      ] = await Promise.all([
-        supabase
-          .from('sips')
-          .select('id, amount, active', { count: 'exact' })
-          .eq('user_id', user.id)
-          .eq('active', true),
+      } = await fetchDashboardWorkspaceData(user.id)
 
-        supabase
-          .from('debts')
-          .select('id, name, outstanding, emi, due_date, status')
-          .eq('user_id', user.id),
+      if (trendTxRes.error) throw trendTxRes.error
 
-        supabase
-          .from('transactions')
-          .select('*, categories(name), payment_methods(name, type)')
-          .eq('user_id', user.id)
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false })
-          .limit(6),
-
-        supabase
-          .from('sips')
-          .select('*')
-          .eq('user_id', user.id)
-          .eq('active', true)
-          .order('next_due_date')
-          .limit(5),
-
-        supabase
-          .from('mutual_funds')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('current_value', { ascending: false }),
-
-        supabase
-          .from('transactions')
-          .select('id, type, amount, note, date, category_id')
-          .eq('user_id', user.id)
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false })
-          .range(0, 999),
-
-        supabase
-          .from('categories')
-          .select('id, name, type')
-          .eq('user_id', user.id),
-
-        supabase
-          .from('net_worth_custom_assets')
-          .select('value')
-          .eq('user_id', user.id),
-
-        supabase
-          .from('budgets')
-          .select('id, monthly_limit, category_id')
-          .eq('user_id', user.id),
-
-        supabase
-          .from('bills')
-          .select('id, name, amount, due_day, is_paid')
-          .eq('user_id', user.id),
-      ])
-
-      if (allTxRes.error) throw allTxRes.error
-
-      let allTxRows = allTxRes.data || []
-      // Paginate past PostgREST's default 1,000-row cap so historical or same-month totals are never truncated
-      if (allTxRows.length === 1000) {
-        const extraRows = []
-        for (let page = 1; page < 5; page += 1) {
-          const from = page * 1000
-          const to = from + 999
-          const { data: pageData, error: pageError } = await supabase
-            .from('transactions')
-            .select('id, type, amount, note, date, category_id')
-            .eq('user_id', user.id)
-            .order('date', { ascending: false })
-            .order('created_at', { ascending: false })
-            .range(from, to)
-          if (pageError || !pageData?.length) break
-          extraRows.push(...pageData)
-          if (pageData.length < 1000) break
-        }
-        if (extraRows.length > 0) {
-          allTxRows = [...allTxRows, ...extraRows]
-        }
-      }
+      const allTxRows = trendTxRes.data || []
 
       const normalizeTx = (rawTx) => {
         const isSavings =
@@ -250,7 +172,10 @@ export default function Dashboard() {
         return isSavings ? { ...rawTx, type: 'savings' } : rawTx
       }
 
-      const normalizedRecent = (recentRes.data || []).map(normalizeTx)
+      const rawRecentRows = recentRes.error
+        ? allTxRows.slice(0, 6)
+        : (recentRes.data || [])
+      const normalizedRecent = rawRecentRows.map(normalizeTx)
       const normalizedAll = allTxRows.map(normalizeTx)
       const loadedCats = catRes.data || []
 
@@ -331,26 +256,13 @@ export default function Dashboard() {
   const fetchRpcSummaries = useCallback(async () => {
     if (!user) return
     try {
-      const pStart = datePreset === 'all_time' ? null : activeDateRange.start
-      const pEnd = datePreset === 'all_time' ? null : activeDateRange.end
-      const curStart = startOfMonth()
-      const curEnd = endOfMonth()
-      const sameAsCurMonth = pStart === curStart && pEnd === curEnd
-
-      const [periodRes, monthRes] = await Promise.all([
-        supabase.rpc('get_operating_summary', { p_start_date: pStart, p_end_date: pEnd }),
-        sameAsCurMonth
-          ? Promise.resolve({ data: null, error: null })
-          : supabase.rpc('get_operating_summary', { p_start_date: curStart, p_end_date: curEnd }),
-      ])
-
-      if (!periodRes.error && periodRes.data && typeof periodRes.data.totalIncome === 'number') {
-        setRpcPeriodSummary(periodRes.data)
-        setRpcMonthSummary(sameAsCurMonth ? periodRes.data : monthRes.data || null)
-      } else {
-        setRpcPeriodSummary(null)
-        setRpcMonthSummary(null)
-      }
+      const { periodSummary, monthSummary } = await fetchDashboardRpcSummaries({
+        datePreset,
+        startDate: activeDateRange.start,
+        endDate: activeDateRange.end,
+      })
+      setRpcPeriodSummary(periodSummary)
+      setRpcMonthSummary(monthSummary)
     } catch {
       setRpcPeriodSummary(null)
       setRpcMonthSummary(null)
@@ -1088,7 +1000,11 @@ export default function Dashboard() {
                             </div>
                             <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
                               Outstanding: {formatCurrency(debt.outstanding)}
-                              {debt.due_date ? ` · Due ${formatDate(debt.due_date)}` : ''}
+                              {debt.target_date
+                                ? ` · Due ${formatDate(debt.target_date)}`
+                                : debt.due_day
+                                ? ` · Due day ${debt.due_day}`
+                                : ''}
                             </p>
                           </div>
                           <p className="font-bold text-sm text-amber-800 dark:text-amber-400 tabular-nums flex-shrink-0 ml-3">

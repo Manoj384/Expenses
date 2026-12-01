@@ -10,10 +10,11 @@ import {
   Sparkles,
   ExternalLink,
   Target,
+  RefreshCw,
 } from 'lucide-react'
-import { getShareUrl, setSharedTripPasscode } from '../features/splitwise/api/sharedTripService'
+import { getShareUrl, rotateSharedTripToken, setSharedTripPasscode } from '../features/splitwise/api/sharedTripService'
 
-export default function ShareTripModal({ isOpen, onClose, group, onUpdateBudget }) {
+export default function ShareTripModal({ isOpen, onClose, group, onUpdateBudget, onTokenRotated }) {
   const [copied, setCopied] = useState(false)
   const [tripBudget, setTripBudget] = useState(group?.budget ? String(group.budget) : '')
   const [savingBudget, setSavingBudget] = useState(false)
@@ -21,10 +22,15 @@ export default function ShareTripModal({ isOpen, onClose, group, onUpdateBudget 
   const [collaboratorPin, setCollaboratorPin] = useState('')
   const [savingPin, setSavingPin] = useState(false)
   const [pinMsg, setPinMsg] = useState('')
+  const [rotatedTokenState, setRotatedTokenState] = useState(null)
+  const [confirmRotate, setConfirmRotate] = useState(false)
+  const [rotatingToken, setRotatingToken] = useState(false)
+  const [rotateStatus, setRotateStatus] = useState({ type: '', text: '' })
 
   if (!group) return null
 
-  const shareToken = group.share_token || 'pending'
+  const activeRotatedToken = rotatedTokenState?.groupId === group.id ? rotatedTokenState.token : ''
+  const shareToken = activeRotatedToken || group.share_token || 'pending'
   const shareUrl = getShareUrl(shareToken)
 
   const handleCopyLink = () => {
@@ -217,6 +223,107 @@ export default function ShareTripModal({ isOpen, onClose, group, onUpdateBudget 
             Visitors without this PIN can view balances read-only; editing expenses requires the PIN or your owner session.
           </p>
         </form>
+
+        {/* Rotate / Revoke Share Link */}
+        <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/40 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+              <RefreshCw size={14} />
+              <span>Rotate Share Link</span>
+            </div>
+            {!confirmRotate && (
+              <button
+                type="button"
+                disabled={rotatingToken || shareToken === 'pending'}
+                onClick={() => {
+                  setRotateStatus({ type: '', text: '' })
+                  setConfirmRotate(true)
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+              >
+                Rotate Share Link
+              </button>
+            )}
+          </div>
+
+          {confirmRotate && (
+            <div className="space-y-2 p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-amber-200 dark:border-amber-800/40">
+              <p className="text-[11px] text-amber-900 dark:text-amber-200">
+                Existing share links will immediately stop working and visitors using old URLs will be denied. Generate a new link?
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={rotatingToken}
+                  onClick={async () => {
+                    setRotatingToken(true)
+                    setRotateStatus({ type: '', text: '' })
+                    const previousToken = shareToken
+                    try {
+                      const updatedGroup = await rotateSharedTripToken(previousToken)
+                      setRotatedTokenState({ groupId: group.id, token: updatedGroup.share_token })
+                      setConfirmRotate(false)
+                      setRotateStatus({
+                        type: 'success',
+                        text: 'Share link rotated! Previous links are now revoked.',
+                        newUrl: updatedGroup.shareUrl || getShareUrl(updatedGroup.share_token),
+                      })
+                      await onTokenRotated?.(updatedGroup, previousToken)
+                    } catch (err) {
+                      setRotateStatus({
+                        type: 'error',
+                        text: err instanceof Error ? err.message : 'Unable to rotate share link.',
+                      })
+                    } finally {
+                      setRotatingToken(false)
+                    }
+                  }}
+                  className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {rotatingToken ? 'Rotating...' : 'Confirm Rotate'}
+                </button>
+                <button
+                  type="button"
+                  disabled={rotatingToken}
+                  onClick={() => setConfirmRotate(false)}
+                  className="btn-secondary text-xs py-1"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {rotateStatus.text && (
+            <div className="space-y-1.5">
+              <p className={`text-[11px] font-medium ${rotateStatus.type === 'error' ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                {rotateStatus.text}
+              </p>
+              {rotateStatus.newUrl && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={rotateStatus.newUrl}
+                    aria-label="New rotated share link"
+                    className="input-field text-[11px] font-mono py-1 flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(rotateStatus.newUrl)
+                      setCopied(true)
+                      setTimeout(() => setCopied(false), 2000)
+                    }}
+                    className="btn-primary text-xs py-1 px-2.5 shrink-0"
+                  >
+                    Copy New Link
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="flex justify-end pt-2 border-t border-gray-100 dark:border-slate-800">
           <button type="button" onClick={onClose} className="btn-secondary text-xs">

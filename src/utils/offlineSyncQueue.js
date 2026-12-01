@@ -11,6 +11,160 @@ const STORE_NAME = 'pending_mutations'
 
 // In-memory fallback for environments without IndexedDB (e.g. Node tests / SSR)
 const memoryStore = new Map()
+const deviceKeyMemoryFallback = new Map()
+const DEVICE_KEY_PREFIX = 'ft_offline_device_key_v1_'
+let sessionOfflineAesKey = null
+
+function bytesToB64(bytes) {
+  let binary = ''
+  for (let i = 0; i < bytes.byteLength; i += 1) binary += String.fromCharCode(bytes[i])
+  return btoa(binary)
+}
+
+function b64ToBytes(b64) {
+  const binary = atob(b64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+function readStoredDeviceKeyB64(userId) {
+  const storageKey = `${DEVICE_KEY_PREFIX}${userId}`
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
+      const existing = window.localStorage.getItem(storageKey)
+      if (existing) return existing
+    }
+  } catch {
+    // Fallback below
+  }
+  return deviceKeyMemoryFallback.get(userId) || null
+}
+
+function writeStoredDeviceKeyB64(userId, keyB64) {
+  const storageKey = `${DEVICE_KEY_PREFIX}${userId}`
+  deviceKeyMemoryFallback.set(userId, keyB64)
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.setItem === 'function') {
+      window.localStorage.setItem(storageKey, keyB64)
+    }
+  } catch {
+    // Non-fatal; in-memory key remains valid for active session
+  }
+}
+
+/**
+ * Automatically enables session-scoped AES-GCM-256 encryption using a stable random per-user device key
+ * (unaffected by Supabase token rotation and wiped automatically on logout via `ft_*` storage cleanup).
+ */
+export async function enableOfflineQueueEncryptionForUser(userId) {
+  if (!userId || !globalThis?.crypto?.subtle) return false
+  let keyB64 = readStoredDeviceKeyB64(userId)
+  if (!keyB64) {
+    const rawKeyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32))
+    keyB64 = bytesToB64(rawKeyBytes)
+    writeStoredDeviceKeyB64(userId, keyB64)
+  }
+  const keyBytes = b64ToBytes(keyB64)
+  sessionOfflineAesKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  )
+  return true
+}
+
+/**
+ * Enables AES-GCM-256 encryption derived from an explicit caller-supplied passphrase/PIN.
+ */
+export async function enableOfflineQueueEncryption(secret) {
+  if (!secret || !globalThis?.crypto?.subtle) return false
+  const enc = new TextEncoder()
+  const keyMaterial = await globalThis.crypto.subtle.importKey(
+    'raw',
+    enc.encode(String(secret)),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  )
+  sessionOfflineAesKey = await globalThis.crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode('ft-offline-queue-v1'),
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  )
+  return true
+}
+
+/**
+ * Clears in-memory AES key material. Pass `{ forgetDeviceKeyForUser }` or call
+ * `clearSensitiveLocalCaches()` on logout to also wipe persisted per-device key material.
+ */
+export function clearOfflineQueueEncryptionKey(options = {}) {
+  sessionOfflineAesKey = null
+  if (options?.clearFallbackMap) {
+    deviceKeyMemoryFallback.clear()
+  }
+}
+
+async function encryptQueuedSensitiveFields(payload, baseSnapshot) {
+  if (!sessionOfflineAesKey || !globalThis?.crypto?.subtle) return null
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
+  const enc = new TextEncoder()
+  const cipherBuffer = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    sessionOfflineAesKey,
+    enc.encode(JSON.stringify({ payload, baseSnapshot }))
+  )
+  return {
+    iv: bytesToB64(iv),
+    ciphertext: bytesToB64(new Uint8Array(cipherBuffer)),
+  }
+}
+
+async function decryptQueuedSensitiveFields(item) {
+  if (!item?.encrypted || !item?.encryptedEnvelope) return item
+  if (!sessionOfflineAesKey || !globalThis?.crypto?.subtle) {
+    return {
+      ...item,
+      payload: null,
+      baseSnapshot: null,
+      decryptionFailed: true,
+    }
+  }
+  try {
+    const iv = b64ToBytes(item.encryptedEnvelope.iv)
+    const cipherBytes = b64ToBytes(item.encryptedEnvelope.ciphertext)
+    const plainBuffer = await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv },
+      sessionOfflineAesKey,
+      cipherBytes
+    )
+    const decoded = JSON.parse(new TextDecoder().decode(plainBuffer))
+    return {
+      ...item,
+      payload: decoded.payload || {},
+      baseSnapshot: decoded.baseSnapshot || null,
+      decryptionFailed: false,
+    }
+  } catch (err) {
+    logger.warn('[OfflineQueue] Failed to decrypt offline payload:', err)
+    return {
+      ...item,
+      payload: null,
+      baseSnapshot: null,
+      decryptionFailed: true,
+    }
+  }
+}
 
 function isIndexedDBAvailable() {
   return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined'
@@ -186,12 +340,18 @@ export function mergeRecordFields(baseSnapshot, localPayload = {}, remoteRow = n
 }
 
 export async function enqueueOfflineMutation(mutation) {
+  const rawPayload = mutation.payload || {}
+  const rawBase = mutation.baseSnapshot || null
+  const encryptedEnvelope = await encryptQueuedSensitiveFields(rawPayload, rawBase)
+
   const item = {
     id: mutation.id || `mut_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     type: mutation.type || 'insert', // 'insert' | 'update' | 'delete'
     table: mutation.table || 'transactions',
-    payload: mutation.payload || {},
-    baseSnapshot: mutation.baseSnapshot || null,
+    payload: encryptedEnvelope ? null : rawPayload,
+    baseSnapshot: encryptedEnvelope ? null : rawBase,
+    encrypted: Boolean(encryptedEnvelope),
+    ...(encryptedEnvelope ? { encryptedEnvelope } : {}),
     timestamp: Date.now(),
     status: 'pending',
     retries: 0,
@@ -219,16 +379,17 @@ export async function enqueueOfflineMutation(mutation) {
   }
 
   notifyQueueChange()
-  return item
+  return encryptedEnvelope ? { ...item, payload: rawPayload, baseSnapshot: rawBase } : item
 }
 
 /**
- * Retrieve all pending offline mutations
+ * Retrieve all pending offline mutations (transparently decrypting encrypted envelopes)
  */
 export async function getPendingOfflineMutations() {
+  let rawItems = Array.from(memoryStore.values())
   const db = await openOfflineDB()
   if (db) {
-    return new Promise((resolve) => {
+    rawItems = await new Promise((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, 'readonly')
         const store = tx.objectStore(STORE_NAME)
@@ -240,7 +401,7 @@ export async function getPendingOfflineMutations() {
       }
     })
   }
-  return Array.from(memoryStore.values())
+  return Promise.all(rawItems.map(decryptQueuedSensitiveFields))
 }
 
 /**
@@ -248,7 +409,43 @@ export async function getPendingOfflineMutations() {
  */
 export async function getPendingQueueCount() {
   const list = await getPendingOfflineMutations()
-  return list.length
+  return list.filter((i) => i.status !== 'locked_unrecoverable' && !i.decryptionFailed).length
+}
+
+export async function getLockedOfflineMutations() {
+  const list = await getPendingOfflineMutations()
+  return list.filter((i) => i.status === 'locked_unrecoverable' || i.decryptionFailed)
+}
+
+async function markOfflineMutationLocked(id) {
+  const db = await openOfflineDB()
+  if (db) {
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite')
+        const store = tx.objectStore(STORE_NAME)
+        const getReq = store.get(id)
+        getReq.onsuccess = () => {
+          const existing = getReq.result
+          if (!existing) return resolve(false)
+          const putReq = store.put({ ...existing, status: 'locked_unrecoverable' })
+          putReq.onsuccess = () => resolve(true)
+          putReq.onerror = () => resolve(false)
+        }
+        getReq.onerror = () => resolve(false)
+      } catch {
+        resolve(false)
+      }
+    })
+  }
+  const mem = memoryStore.get(id)
+  if (mem) {
+    memoryStore.set(id, { ...mem, status: 'locked_unrecoverable' })
+  }
+}
+
+export async function discardLockedOfflineMutation(id) {
+  return removeOfflineMutation(id)
 }
 
 /**
@@ -299,19 +496,28 @@ export async function clearOfflineQueue() {
  * Drain and push all pending mutations to Supabase
  */
 export async function drainOfflineQueue(supabaseClient) {
-  if (!supabaseClient) return { syncedCount: 0, failedCount: 0, conflictCount: 0, pending: 0 }
+  if (!supabaseClient) return { syncedCount: 0, failedCount: 0, conflictCount: 0, lockedCount: 0, pending: 0 }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { syncedCount: 0, failedCount: 0, conflictCount: 0, pending: await getPendingQueueCount() }
+    return { syncedCount: 0, failedCount: 0, conflictCount: 0, lockedCount: 0, pending: await getPendingQueueCount() }
   }
 
   const items = await getPendingOfflineMutations()
-  if (items.length === 0) return { syncedCount: 0, failedCount: 0, conflictCount: 0, pending: 0 }
+  if (items.length === 0) return { syncedCount: 0, failedCount: 0, conflictCount: 0, lockedCount: 0, pending: 0 }
 
   let syncedCount = 0
   let failedCount = 0
   let conflictCount = 0
+  let lockedCount = 0
 
   for (const item of items) {
+    if (item.decryptionFailed || (item.encrypted && !item.payload) || item.status === 'locked_unrecoverable') {
+      if (item.status !== 'locked_unrecoverable') {
+        await markOfflineMutationLocked(item.id)
+      }
+      lockedCount++
+      continue
+    }
+
     try {
       const { table, type, payload, baseSnapshot } = item
       let res
@@ -406,11 +612,12 @@ export async function drainOfflineQueue(supabaseClient) {
     }
   }
 
-  notifyQueueChange({ syncedCount, failedCount, conflictCount })
+  notifyQueueChange({ syncedCount, failedCount, conflictCount, lockedCount })
   return {
     syncedCount,
     failedCount,
     conflictCount,
+    lockedCount,
     pending: await getPendingQueueCount(),
   }
 }
