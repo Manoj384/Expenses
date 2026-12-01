@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { queryGeminiAi } from '../utils/geminiAiService'
 import { evaluateConversationalQuery } from '../utils/conversationalVoiceCompanion'
+import { getOrFetchAiContext, invalidateAiContextCache } from '../utils/aiContextCache'
 import {
   Mic,
   MicOff,
@@ -24,6 +25,7 @@ import {
   Receipt,
   HelpCircle,
   Radio,
+  X,
 } from 'lucide-react'
 
 const VOICE_PRESETS = [
@@ -36,7 +38,8 @@ const VOICE_PRESETS = [
 ]
 
 export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCreated, autoStartListening = false, isEmbedded = false }) {
-  const { user } = useAuth()
+  const { user, displayName } = useAuth()
+  const wakeLabel = displayName && displayName !== 'there' ? `Hey ${displayName}` : 'Hey Assistant'
   const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
@@ -46,7 +49,7 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
     {
       id: 'welcome',
       role: 'assistant',
-      text: "👋 Hi! I'm your AI Voice Companion. Just say 'Hey Manoj' or tap the microphone to speak hands-free with your finances.",
+      text: `👋 Hi ${displayName || 'there'}! I'm your AI Voice Companion. Just say '${wakeLabel}' or tap the microphone to speak hands-free with your finances.`,
     }
   ])
   const [saving, setSaving] = useState(false)
@@ -57,48 +60,57 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
   const [voiceProfile, setVoiceProfile]   = useState(() => getVoiceProfile())
   const [wakeWordActive, setWakeWordActive] = useState(() => isWakeWordEnabled())
   const [isAiThinking, setIsAiThinking] = useState(false)
+  const [edgeError, setEdgeError] = useState(null)
 
   const recognitionRef = useRef(null)
   const chatEndRef = useRef(null)
   const handleProcessQueryRef = useRef(null)
 
-  // Fetch contextual user data
+  // Fetch contextual user data (cached for 60s, invalidated on transaction/bill/fund writes)
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen && !isEmbedded) return
     const fetchContext = async () => {
       try {
         if (user) {
-          const [{ data: txns }, { data: bills }, { data: funds }] = await Promise.all([
-            supabase.from('transactions').select('amount, date, type, note, categories(name)').eq('user_id', user.id).limit(100),
-            supabase.from('bills').select('name, amount, due_day, is_paid').eq('user_id', user.id),
-            supabase.from('mutual_funds').select('invested_amount, current_value').eq('user_id', user.id),
-          ])
+          const { data } = await getOrFetchAiContext({
+            userId: `voice_${user.id}`,
+            fetcher: async () => {
+              const [{ data: txns }, { data: bills }, { data: funds }] = await Promise.all([
+                supabase.from('transactions').select('amount, date, type, note, categories(name)').eq('user_id', user.id).limit(100),
+                supabase.from('bills').select('name, amount, due_day, is_paid').eq('user_id', user.id),
+                supabase.from('mutual_funds').select('invested_amount, current_value').eq('user_id', user.id),
+              ])
 
-          const mKey = new Date().toISOString().slice(0, 7)
-          const mTxns = (txns || []).filter(t => (t.date || '').startsWith(mKey))
-          const monthlyExpense = mTxns.filter(t => t.type === 'expense').reduce((s, t) => s + Number(t.amount || 0), 0)
-          const monthlyIncome = mTxns.filter(t => t.type === 'income').reduce((s, t) => s + Number(t.amount || 0), 0)
+              const mKey = new Date().toISOString().slice(0, 7)
+              const mTxns = (txns || []).filter(t => (t.date || '').startsWith(mKey))
+              const monthlyExpense = mTxns.filter(t => t.type === 'expense').reduce((s, t) => s + Number(t.amount || 0), 0)
+              const monthlyIncome = mTxns.filter(t => t.type === 'income').reduce((s, t) => s + Number(t.amount || 0), 0)
 
-          const invested = (funds || []).reduce((s, f) => s + Number(f.invested_amount || 0), 0)
-          const currentVal = (funds || []).reduce((s, f) => s + Number(f.current_value || 0), 0)
+              const invested = (funds || []).reduce((s, f) => s + Number(f.invested_amount || 0), 0)
+              const currentVal = (funds || []).reduce((s, f) => s + Number(f.current_value || 0), 0)
 
-          setContextData({
-            netWorth: (currentVal || 1250000) + 595000,
-            investedAmount: invested || 980000,
-            currentPortfolio: currentVal || 1250000,
-            totalProfit: (currentVal - invested) > 0 ? (currentVal - invested) : 270000,
-            monthlyExpense: monthlyExpense || 32500,
-            monthlyIncome: monthlyIncome || 95000,
-            upcomingBills: (bills || []).filter(b => !b.is_paid),
-            transactions: txns || [],
-            mutualFunds: funds || [],
-            bills: bills || [],
+              return {
+                userName: displayName || 'there',
+                netWorth: currentVal,
+                investedAmount: invested,
+                currentPortfolio: currentVal,
+                totalProfit: currentVal - invested,
+                monthlyExpense,
+                monthlyIncome,
+                upcomingBills: (bills || []).filter(b => !b.is_paid),
+                transactions: txns || [],
+                mutualFunds: funds || [],
+                bills: bills || [],
+              }
+            },
           })
+
+          setContextData(data)
         }
       } catch {}
     }
     fetchContext()
-  }, [isOpen, user])
+  }, [isOpen, isEmbedded, user, displayName])
 
   // Scroll to bottom
   useEffect(() => {
@@ -258,6 +270,8 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
           payment_method_id: matchedPm?.id || null,
         })
 
+        invalidateAiContextCache()
+        window.dispatchEvent(new CustomEvent('transaction-updated'))
         if (onTransactionCreated) onTransactionCreated()
       } catch {} finally {
         setSaving(false)
@@ -275,7 +289,8 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
       return
     }
 
-    // For analytical / advice questions: try Gemini 1.5 Flash API first!
+    // For analytical / advice questions: try AI Gateway first!
+    setEdgeError(null)
     const geminiRes = await queryGeminiAi(userText, contextData)
 
     let finalDisplayText = localResponse.displayText
@@ -286,11 +301,19 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
       finalDisplayText = `✨ ${geminiRes.text}`
       finalSpeechText = geminiRes.speechText
       messageIntent = 'GEMINI_AI'
-    } else if (localResponse.intent === 'UNKNOWN') {
-      const companionRes = evaluateConversationalQuery(userText, contextData)
-      finalDisplayText = `🎙️ ${companionRes.text}`
-      finalSpeechText = companionRes.spoken
-      messageIntent = 'CONVERSATIONAL_VOICE'
+    } else {
+      if (geminiRes.isEdgeUnavailable) {
+        setEdgeError({
+          status: geminiRes.status || null,
+          message: geminiRes.error || 'AI Edge Function (ai-gateway) is unavailable.',
+        })
+      }
+      if (localResponse.intent === 'UNKNOWN') {
+        const companionRes = evaluateConversationalQuery(userText, contextData)
+        finalDisplayText = `🎙️ ${companionRes.text}`
+        finalSpeechText = companionRes.spoken
+        messageIntent = 'CONVERSATIONAL_VOICE'
+      }
     }
 
     const aiMessage = {
@@ -312,6 +335,34 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
       onClose()
     }} title="Smart Voice Conversational Assistant (2-Way Speech Companion)" size="2xl">
       <div className="space-y-4 text-xs">
+        {edgeError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+              <div className="min-w-0">
+                <span className="font-bold">AI service unavailable: </span>
+                <span>{edgeError.message}</span>
+                <span
+                  className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900/70 text-[10px] font-semibold cursor-help"
+                  title="Deploy the Supabase Edge Function: supabase functions deploy ai-gateway, and set GEMINI_API_KEY in project secrets."
+                >
+                  <HelpCircle className="h-3 w-3" /> Setup required
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEdgeError(null)}
+              aria-label="Dismiss AI gateway notice"
+              className="p-1 rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/50 flex-shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {/* Animated Visual AI Voice Orb */}
         <div className="p-6 rounded-3xl bg-gradient-to-b from-blue-950 via-slate-900 to-indigo-950 text-white flex flex-col items-center justify-center space-y-4 shadow-2xl relative overflow-hidden">
           {/* Animated Glow Rings */}
@@ -343,6 +394,7 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
                   : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:scale-105 shadow-blue-500/50'
               }`}
               title="Tap to speak"
+              aria-label={isListening ? 'Stop listening' : 'Tap to speak'}
             >
               {isListening ? (
                 <Mic className="h-9 w-9 animate-bounce" />
@@ -473,8 +525,8 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
 
           <p className={`leading-relaxed ${voiceEnrolled ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
             {voiceEnrolled
-              ? '✅ "Hey Manoj" now only responds to YOUR voice. No more false triggers from TV, other people, or ambient noise.'
-              : '⚠️ Wake word fires for any speaker. Enrol your voice to restrict "Hey Manoj" to only your unique voice frequency.'}
+              ? `✅ "${wakeLabel}" now only responds to YOUR voice. No more false triggers from TV, other people, or ambient noise.`
+              : `⚠️ Wake word fires for any speaker. Enrol your voice to restrict "${wakeLabel}" to only your unique voice frequency.`}
           </p>
 
           {enrollStatus === 'recording' && (
@@ -507,7 +559,7 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
               }`}
             >
               <Radio className={`h-3.5 w-3.5 ${wakeWordActive ? 'text-white animate-pulse' : 'text-gray-400'}`} />
-              <span>Hands-Free "Hey Manoj": {wakeWordActive ? 'ON' : 'OFF'}</span>
+              <span>Hands-Free &quot;{wakeLabel}&quot;: {wakeWordActive ? 'ON' : 'OFF'}</span>
             </button>
 
             <button

@@ -43,7 +43,7 @@ const ACTIONS = [
   { id: 'cal', label: 'Financial Dues & Cash Flow Calendar', category: 'Planning', icon: Calendar, customEvent: 'open-calendar-modal' },
   { id: 'reminders', label: 'Reminders & Audio Alarms Hub', category: 'Planning', icon: Clock, path: '/reminders' },
   { id: 'bills', label: 'Recurring Bill Reminders & Autopay', category: 'Planning', icon: Receipt, path: '/bills' },
-  { id: 'ai', label: 'Ask AI Financial Advisor & Wealth Copilot', category: 'AI Tools', icon: Sparkles, path: '/statements' },
+  { id: 'ai', label: 'Ask AI Financial Advisor & Wealth Copilot', category: 'AI Tools', icon: Sparkles, path: '/ai-copilot' },
   { id: 'mf', label: 'Mutual Funds & Live AMFI NAVs', category: 'Portfolio', icon: LineChart, path: '/mutual-funds' },
   { id: 'income-tax', label: 'Income Tax Regime Planner (Old vs New FY 2026-27)', category: 'Planning', icon: Calculator, customEvent: 'open-tax-planner' },
   { id: 'tax', label: 'Tax & Capital Gains Estimator (LTCG / STCG)', category: 'Tools', icon: Calculator, path: '/mutual-funds' },
@@ -96,10 +96,23 @@ export default function CommandPalette() {
     }
   }, [isOpen])
 
-  const filtered = ACTIONS.filter((a) =>
-    a.label.toLowerCase().includes(query.toLowerCase()) ||
-    a.category.toLowerCase().includes(query.toLowerCase())
+  const trimmedQuery = query.trim()
+  const baseFiltered = ACTIONS.filter((a) =>
+    a.label.toLowerCase().includes(trimmedQuery.toLowerCase()) ||
+    a.category.toLowerCase().includes(trimmedQuery.toLowerCase())
   )
+  const aiCommandOption = trimmedQuery
+    ? [
+        {
+          id: 'ai-run-query',
+          label: `Ask / Run with AI Copilot: "${trimmedQuery}"`,
+          category: 'AI Copilot Action',
+          icon: Sparkles,
+          path: `/ai-copilot?tab=assistant&q=${encodeURIComponent(trimmedQuery)}`,
+        },
+      ]
+    : []
+  const filtered = [...baseFiltered, ...aiCommandOption]
 
   const handleSelect = (action) => {
     setIsOpen(false)
@@ -137,7 +150,7 @@ export default function CommandPalette() {
             value={query}
             onChange={(e) => { setQuery(e.target.value); setSelectedIndex(0) }}
             onKeyDown={handleKeyDown}
-            placeholder="Type a command, page, or action... (↑ ↓ to navigate, Enter to select)"
+            placeholder="Search pages, tools, or type any AI command (e.g. 'Spent 500 on food')..."
             className="w-full bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none"
           />
           <kbd className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-mono bg-slate-800 border border-slate-700 rounded text-slate-400">

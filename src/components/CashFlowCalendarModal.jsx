@@ -3,7 +3,6 @@ import Modal from './Modal'
 import { formatCurrency } from '../utils/formatCurrency'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import defaultSips from '../data/default_sips.json'
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -35,7 +34,7 @@ export default function CashFlowCalendarModal({ isOpen, onClose, transactions = 
           debts.length === 0 ? supabase.from('debts').select('*').eq('user_id', user.id) : Promise.resolve({ data: debts }),
         ])
         if (txRes.data) setLiveTxns(txRes.data)
-        if (sipRes.data) setLiveSips(sipRes.data.length > 0 ? sipRes.data : defaultSips)
+        if (sipRes.data) setLiveSips(sipRes.data)
         if (debtRes.data) setLiveDebts(debtRes.data)
       } catch {}
     }
@@ -119,7 +118,9 @@ export default function CashFlowCalendarModal({ isOpen, onClose, transactions = 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-gray-50 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={prevMonth}
+              aria-label="Previous month"
               className="p-1.5 rounded-xl bg-white dark:bg-slate-700 hover:bg-gray-100 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-600"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -128,7 +129,9 @@ export default function CashFlowCalendarModal({ isOpen, onClose, transactions = 
               {monthName}
             </h3>
             <button
+              type="button"
               onClick={nextMonth}
+              aria-label="Next month"
               className="p-1.5 rounded-xl bg-white dark:bg-slate-700 hover:bg-gray-100 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-600"
             >
               <ChevronRight className="h-4 w-4" />

@@ -44,14 +44,26 @@ test.describe('Consolidated 6-Section Master Hub Architecture', () => {
     await expect(page.getByRole('button', { name: /Payment Methods/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /Security & Locks/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /Backup & Recovery/i })).toBeVisible()
+    await expect(page.getByText(/AI Financial Privacy Consent/i)).toBeVisible()
   })
 
-  test('should render single global Quick Add drawer from cockpit header', async ({ page }) => {
+  test('should render single global Quick Add drawer from cockpit header', async ({ page, isMobile }) => {
     await page.goto('/')
-    const quickAddBtn = page.getByRole('button', { name: /Quick Add/i }).first()
-    await expect(quickAddBtn).toBeVisible()
-    await quickAddBtn.click()
-    await expect(page.getByRole('heading', { name: /Quick Add Transaction/i })).toBeVisible()
+    if (isMobile) {
+      const fabBtn = page.locator('button[aria-label="Quick add expense"]')
+      await expect(fabBtn).toBeVisible()
+      await fabBtn.click()
+      await expect(page.getByRole('heading', { name: /Quick Expense/i })).toBeVisible()
+    } else {
+      const quickAddBtn = page.getByRole('button', { name: /Quick Add/i }).first()
+      await expect(quickAddBtn).toBeVisible()
+      await quickAddBtn.click()
+      const addExpenseOption = page.getByRole('menuitem', { name: /Add Expense/i })
+      if (await addExpenseOption.isVisible().catch(() => false)) {
+        await addExpenseOption.click()
+      }
+      await expect(page.getByRole('heading', { name: /Quick Add Transaction/i })).toBeVisible()
+    }
   })
 
   test('should render consolidated Reports & Insights hub and AI Assistant workspace', async ({ page }) => {
@@ -63,11 +75,16 @@ test.describe('Consolidated 6-Section Master Hub Architecture', () => {
     await expect(page.locator('header h1')).toContainText(/AI Financial Assistant/i)
   })
 
-  test('should toggle Switch to Desktop site mode cleanly', async ({ page }) => {
+  test('should toggle Switch to Desktop site mode cleanly', async ({ page, isMobile }) => {
     await page.goto('/')
-    const desktopToggle = page.getByRole('button', { name: /Switch to Desktop site/i }).first()
-    await expect(desktopToggle).toBeVisible()
-    await desktopToggle.click()
+    if (isMobile) {
+      await page.locator('button[aria-label="More navigation options"]').click()
+      await page.locator('[aria-label="More navigation menu"]').getByRole('button', { name: /Switch to Desktop site/i }).click()
+    } else {
+      const desktopToggle = page.getByRole('button', { name: /Switch to Desktop site/i }).first()
+      await expect(desktopToggle).toBeVisible()
+      await desktopToggle.click()
+    }
 
     await expect(page.locator('html')).toHaveClass(/force-desktop-mode/)
     const mobileToggle = page.getByRole('button', { name: /Switch to Mobile view/i }).first()

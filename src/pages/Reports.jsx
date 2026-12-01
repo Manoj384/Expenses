@@ -4,17 +4,28 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import LoadingSpinner from '../components/LoadingSpinner'
-import {
-  IncomeExpenseBarChart,
-  ExpensePieChart,
-  PaymentMethodPieChart,
-  DailySpendingAreaChart,
-  YearOverYearBarChart,
-} from '../components/Charts'
+import SkeletonPage from '../components/SkeletonLoader'
+import ToolsMenu from '../components/ToolsMenu'
+import { PageHeader, TabNavigation, ChartCard, ErrorState } from '../components/DesignSystem'
+const IncomeExpenseBarChart = lazy(() =>
+  import('../components/Charts').then((m) => ({ default: m.IncomeExpenseBarChart }))
+)
+const ExpensePieChart = lazy(() =>
+  import('../components/Charts').then((m) => ({ default: m.ExpensePieChart }))
+)
+const PaymentMethodPieChart = lazy(() =>
+  import('../components/Charts').then((m) => ({ default: m.PaymentMethodPieChart }))
+)
+const DailySpendingAreaChart = lazy(() =>
+  import('../components/Charts').then((m) => ({ default: m.DailySpendingAreaChart }))
+)
+const YearOverYearBarChart = lazy(() =>
+  import('../components/Charts').then((m) => ({ default: m.YearOverYearBarChart }))
+)
 import { lastNMonths, monthLabel } from '../utils/dateUtils'
 import { formatCurrency } from '../utils/formatCurrency'
-import ShareableMonthlyReportModal from '../components/ShareableMonthlyReportModal'
-import MonthlyReconciliationModal from '../components/MonthlyReconciliationModal'
+const ShareableMonthlyReportModal = lazy(() => import('../components/ShareableMonthlyReportModal'))
+const MonthlyReconciliationModal = lazy(() => import('../components/MonthlyReconciliationModal'))
 import { TrendingUp, TrendingDown, PiggyBank, Tag, Printer, Download, FileSpreadsheet, Share2, Sparkles, Calculator, Scale, BarChart2, Compass } from 'lucide-react'
 
 const FinancialPlanningPage = lazy(() => import('./FinancialPlanningPage'))
@@ -239,27 +250,17 @@ export default function Reports({ initialTab = 'reports' }) {
 
   return (
     <Layout title="Reports & Insights">
-      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        {REPORT_TABS.map((tab) => {
-          const Icon = tab.icon
-          const active = activeTab === tab.id
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleSelectTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                active
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
-            </button>
-          )
-        })}
-      </div>
+      <PageHeader
+        title="Reports & Insights"
+        description="Analyze multi-month cash flow, category breakdown, payment channels, and long-term projections"
+      />
+
+      <TabNavigation
+        tabs={REPORT_TABS}
+        activeTab={activeTab}
+        onChange={handleSelectTab}
+        ariaLabel="Reports and planning views"
+      />
 
       {activeTab === 'planning' ? (
         <Suspense fallback={<LoadingSpinner text="Loading forecasting & tax lab..." />}>
@@ -268,23 +269,25 @@ export default function Reports({ initialTab = 'reports' }) {
       ) : (
         <>
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg mb-4">
-          {error}
+        <div className="mb-4">
+          <ErrorState message={error} onRetry={fetchData} />
         </div>
       )}
 
       {/* Period selector & Export Actions */}
       <div className="flex items-center justify-between flex-wrap gap-3 mb-6">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-gray-500 font-medium">Reporting Range:</span>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-[#64748B] dark:text-[#94A3B8] font-medium">Reporting Range:</span>
           {PERIOD_OPTIONS.map((p) => (
             <button
               key={p}
+              type="button"
               onClick={() => setPeriod(p)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              aria-pressed={period === p}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                 period === p
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-slate-700 hover:bg-gray-50'
+                  ? 'bg-[#4F46E5] text-white shadow-2xs'
+                  : 'bg-white dark:bg-[#111827] text-[#64748B] dark:text-[#94A3B8] border border-[#E2E8F0] dark:border-[#334155] hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               Last {p} Months
@@ -292,160 +295,168 @@ export default function Reports({ initialTab = 'reports' }) {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ToolsMenu
+            label="Tools"
+            items={[
+              {
+                label: 'Tax Planner',
+                hint: 'Old vs New Regime (FY 2026–27)',
+                icon: Calculator,
+                iconClass: 'text-emerald-600 dark:text-emerald-400',
+                onClick: () => window.dispatchEvent(new CustomEvent('open-tax-planner')),
+              },
+              {
+                label: 'Reconcile Books',
+                hint: 'Verify statements & seal the month',
+                icon: Scale,
+                iconClass: 'text-indigo-600 dark:text-indigo-400',
+                onClick: () => setShowReconciliationModal(true),
+              },
+              { divider: true },
+              {
+                label: 'Export CSV',
+                hint: 'Download monthly totals spreadsheet',
+                icon: Download,
+                iconClass: 'text-emerald-600 dark:text-emerald-400',
+                onClick: handleExportCsv,
+              },
+              {
+                label: 'Print Report',
+                hint: 'Print or save page as PDF',
+                icon: Printer,
+                iconClass: 'text-blue-600 dark:text-blue-400',
+                onClick: handlePrintReport,
+              },
+            ]}
+          />
           <button
-            onClick={() => window.dispatchEvent(new CustomEvent('open-tax-planner'))}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-1.5 px-3 rounded-xl flex items-center gap-1.5 shadow-sm transition-all"
-            title="Calculate Old vs New Regime Tax (FY 2026-27)"
-          >
-            <Calculator className="h-3.5 w-3.5" />
-            <span>Tax Planner</span>
-          </button>
-          <button
+            type="button"
             onClick={() => setShowShareModal(true)}
-            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs py-1.5 px-3 rounded-xl flex items-center gap-1.5 shadow-sm transition-all"
+            className="btn-primary text-xs inline-flex items-center gap-1.5"
             title="Generate Executive Monthly Wealth Summary Card"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-            <span>Executive Report & PDF</span>
-          </button>
-          <button
-            onClick={() => setShowReconciliationModal(true)}
-            className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
-            title="Reconcile books against actual bank statements and seal the month"
-          >
-            <Scale className="h-3.5 w-3.5 text-indigo-600" />
-            <span>Reconcile Books</span>
-          </button>
-          <button
-            onClick={handleExportCsv}
-            className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
-            title="Download CSV statement of monthly totals"
-          >
-            <Download className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Export CSV</span>
-          </button>
-          <button
-            onClick={handlePrintReport}
-            className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
-            title="Print or save as PDF"
-          >
-            <Printer className="h-3.5 w-3.5 text-blue-600" />
-            <span>Print Report</span>
+            <span>Executive Report &amp; PDF</span>
           </button>
         </div>
       </div>
 
 
       {loading ? (
-        <LoadingSpinner text="Crunching financial graphs..." />
+        <SkeletonPage />
       ) : (
         <div className="space-y-6">
           {/* Key KPI summary cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="card p-4">
-              <div className="flex items-center justify-between text-gray-500 mb-1">
-                <span className="text-xs font-medium uppercase">Total Inflow</span>
-                <TrendingUp className="h-4 w-4 text-emerald-500" />
+            <div className="card p-5">
+              <div className="flex items-center justify-between text-[#64748B] dark:text-[#94A3B8] mb-1">
+                <span className="text-xs font-medium">Total Inflow</span>
+                <TrendingUp className="h-4 w-4 text-[#15803D] dark:text-emerald-400" />
               </div>
-              <p className="text-2xl font-bold text-emerald-600">{formatCurrency(summary.totalIncome)}</p>
-              <p className="text-xs text-gray-400 mt-1">Over {period} months</p>
+              <p className="text-2xl font-bold text-[#15803D] dark:text-emerald-400 tabular-nums">{formatCurrency(summary.totalIncome)}</p>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">Over {period} months</p>
             </div>
 
-            <div className="card p-4">
-              <div className="flex items-center justify-between text-gray-500 mb-1">
-                <span className="text-xs font-medium uppercase">Total Outflow</span>
-                <TrendingDown className="h-4 w-4 text-rose-500" />
+            <div className="card p-5">
+              <div className="flex items-center justify-between text-[#64748B] dark:text-[#94A3B8] mb-1">
+                <span className="text-xs font-medium">Total Outflow</span>
+                <TrendingDown className="h-4 w-4 text-[#DC2626] dark:text-rose-400" />
               </div>
-              <p className="text-2xl font-bold text-rose-600">{formatCurrency(summary.totalExpense)}</p>
-              <p className="text-xs text-gray-400 mt-1">Expenses + Debits</p>
+              <p className="text-2xl font-bold text-[#DC2626] dark:text-rose-400 tabular-nums">{formatCurrency(summary.totalExpense)}</p>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">Operating expenses + Debits</p>
             </div>
 
-            <div className="card p-4">
-              <div className="flex items-center justify-between text-gray-500 mb-1">
-                <span className="text-xs font-medium uppercase">Net Savings</span>
-                <PiggyBank className="h-4 w-4 text-blue-500" />
+            <div className="card p-5">
+              <div className="flex items-center justify-between text-[#64748B] dark:text-[#94A3B8] mb-1">
+                <span className="text-xs font-medium">Net Savings</span>
+                <PiggyBank className="h-4 w-4 text-[#4F46E5] dark:text-indigo-400" />
               </div>
-              <p className={`text-2xl font-bold ${summary.netSavings >= 0 ? 'text-blue-600' : 'text-rose-600'}`}>
+              <p className={`text-2xl font-bold tabular-nums ${summary.netSavings >= 0 ? 'text-[#4F46E5] dark:text-indigo-400' : 'text-[#DC2626] dark:text-rose-400'}`}>
                 {formatCurrency(summary.netSavings)}
               </p>
-              <p className="text-xs text-gray-400 mt-1">
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1 tabular-nums">
                 {summary.totalSavings > 0
                   ? `Savings: ${formatCurrency(summary.totalSavings)} • Rate: ${summary.savingsRate}%`
                   : `Savings Rate: ${summary.savingsRate}%`}
               </p>
             </div>
 
-            <div className="card p-4">
-              <div className="flex items-center justify-between text-gray-500 mb-1">
-                <span className="text-xs font-medium uppercase">Top Spend Driver</span>
-                <Tag className="h-4 w-4 text-purple-500" />
+            <div className="card p-5">
+              <div className="flex items-center justify-between text-[#64748B] dark:text-[#94A3B8] mb-1">
+                <span className="text-xs font-medium">Top Spend Driver</span>
+                <Tag className="h-4 w-4 text-[#4F46E5] dark:text-indigo-400" />
               </div>
-              <p className="text-lg font-bold text-gray-900 truncate">{summary.topCategory}</p>
-              <p className="text-xs text-gray-400 mt-1">Top Method: {summary.topMethod}</p>
+              <p className="text-lg font-bold text-[#0F172A] dark:text-[#F8FAFC] truncate">{summary.topCategory}</p>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">Top Method: {summary.topMethod}</p>
             </div>
           </div>
 
-          {/* Monthly Comparison Bar Chart */}
-          <div className="card">
-            <h3 className="font-semibold text-gray-900 text-sm mb-4">Monthly Inflow vs Outflow Comparison</h3>
-            <IncomeExpenseBarChart data={barData} />
-          </div>
+          <ChartCard title="Monthly Inflow vs Outflow & Net Cash Flow">
+            <Suspense fallback={<div className="h-[260px] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />}>
+              <IncomeExpenseBarChart data={barData} />
+            </Suspense>
+          </ChartCard>
 
-          {/* Year-over-Year Outflow Comparison Chart */}
-          <div className="card">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="font-semibold text-gray-900 text-sm">Year-over-Year (YoY) Expense Comparison</h3>
-                <p className="text-xs text-gray-400 mt-0.5">Benchmark current spending against the exact same months of the previous year</p>
-              </div>
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 border border-blue-200">
+          <ChartCard
+            title="Year-over-Year (YoY) Expense Comparison"
+            subtitle="Benchmark current spending against the exact same months of the previous year"
+            rightAction={
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                 YoY Trend
               </span>
-            </div>
-            <YearOverYearBarChart data={yoyData} />
-          </div>
+            }
+          >
+            <Suspense fallback={<div className="h-[260px] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />}>
+              <YearOverYearBarChart data={yoyData} />
+            </Suspense>
+          </ChartCard>
 
-          {/* Daily spending graph */}
           {dailyData.length > 0 && (
-            <div className="card">
-              <h3 className="font-semibold text-gray-900 text-sm mb-4">Daily Outflow Velocity & Trend</h3>
-              <DailySpendingAreaChart data={dailyData} />
-            </div>
+            <ChartCard title="Daily Outflow Velocity & Trend">
+              <Suspense fallback={<div className="h-[240px] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />}>
+                <DailySpendingAreaChart data={dailyData} />
+              </Suspense>
+            </ChartCard>
           )}
 
-          {/* 2-Column Grid: Category Breakdown vs Payment Method Breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="card">
-              <h3 className="font-semibold text-gray-900 text-sm mb-4">Expense Breakdown by Category</h3>
-              <ExpensePieChart data={categoryData} />
-            </div>
+            <ChartCard title="Expense Breakdown by Category">
+              <Suspense fallback={<div className="h-[260px] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />}>
+                <ExpensePieChart data={categoryData} />
+              </Suspense>
+            </ChartCard>
 
-            <div className="card">
-              <h3 className="font-semibold text-gray-900 dark:text-white text-sm mb-4">Expenses by Payment Method</h3>
-              <PaymentMethodPieChart data={paymentData} />
-            </div>
+            <ChartCard title="Expenses by Payment Method">
+              <Suspense fallback={<div className="h-[260px] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />}>
+                <PaymentMethodPieChart data={paymentData} />
+              </Suspense>
+            </ChartCard>
           </div>
         </div>
       )}
 
-      {/* Shareable Executive Monthly Report Modal */}
-      <ShareableMonthlyReportModal
-        isOpen={showShareModal}
-        onClose={() => setShowShareModal(false)}
-        month={new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}
-        income={summary.totalIncome / (period || 1)}
-        expense={summary.totalExpense / (period || 1)}
-        debtsTotal={0}
-      />
+      <Suspense fallback={null}>
+        {showShareModal && (
+          <ShareableMonthlyReportModal
+            isOpen={showShareModal}
+            onClose={() => setShowShareModal(false)}
+            month={new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}
+            income={summary.totalIncome / (period || 1)}
+            expense={summary.totalExpense / (period || 1)}
+            debtsTotal={0}
+          />
+        )}
 
-      {/* Monthly Reconciliation & Book Closing Modal */}
-      <MonthlyReconciliationModal
-        isOpen={showReconciliationModal}
-        onClose={() => setShowReconciliationModal(false)}
-        months={reconMonths}
-        monthlyData={reconData}
-      />
+        {showReconciliationModal && (
+          <MonthlyReconciliationModal
+            isOpen={showReconciliationModal}
+            onClose={() => setShowReconciliationModal(false)}
+            months={reconMonths}
+            monthlyData={reconData}
+          />
+        )}
+      </Suspense>
         </>
       )}
     </Layout>

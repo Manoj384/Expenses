@@ -10,33 +10,53 @@
   body {
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased transition-colors duration-150;
+    background-color: #F8FAFC;
+    color: #0F172A;
+    @apply antialiased transition-colors duration-150;
+  }
+
+  .dark body {
+    background-color: #0B1120;
+    color: #F8FAFC;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
 @layer components {
   .btn-primary {
-    @apply bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-xs;
+    @apply bg-[#4F46E5] hover:bg-[#4338CA] text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/40 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs;
   }
 
   .btn-secondary {
-    @apply bg-white hover:bg-slate-50 text-slate-700 font-medium py-2 px-4 rounded-xl border border-slate-200 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:ring-offset-2 dark:bg-slate-800/90 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-800;
+    @apply bg-white hover:bg-[#F8FAFC] text-[#0F172A] font-medium py-2 px-4 rounded-xl border border-[#E2E8F0] transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/30 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-[#1E293B] dark:text-[#F8FAFC] dark:border-[#334155] dark:hover:bg-slate-800;
   }
 
   .btn-danger {
-    @apply bg-rose-600 hover:bg-rose-700 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-rose-500/40 focus:ring-offset-2 disabled:opacity-50;
+    @apply bg-[#DC2626] hover:bg-red-700 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-red-500/40 focus:ring-offset-2 disabled:opacity-50;
   }
 
   .input-field {
-    @apply w-full px-3.5 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors duration-150 bg-white text-slate-900 dark:bg-slate-900 dark:border-slate-700/80 dark:text-slate-100;
+    @apply w-full px-3.5 py-2 border border-[#E2E8F0] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/30 focus:border-[#4F46E5] transition-colors duration-150 bg-white text-[#0F172A] placeholder:text-[#64748B] dark:bg-[#111827] dark:border-[#334155] dark:text-[#F8FAFC] dark:placeholder:text-[#94A3B8];
   }
 
   .card {
-    @apply bg-white rounded-2xl shadow-2xs border border-slate-200/80 p-5 sm:p-6 dark:bg-slate-900/95 dark:border-slate-800/90 transition-colors duration-150;
+    @apply bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 dark:bg-[#111827] dark:border-[#334155] transition-colors duration-150;
   }
 
   .label {
-    @apply block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5;
+    @apply block text-xs font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8] mb-1.5;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -55,7 +75,7 @@ body.force-desktop-mode {
 
 .force-desktop-mode aside {
   display: flex !important;
-  width: 16rem !important;
+  width: 245px !important;
   flex-shrink: 0 !important;
 }
 
@@ -108,4 +128,3 @@ body.force-desktop-mode {
 .force-desktop-mode .md\:hidden {
   display: none !important;
 }
-

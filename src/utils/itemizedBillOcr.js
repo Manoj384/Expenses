@@ -145,9 +145,9 @@ export function calculateItemizedFriendSplits({ items = [], tax = 0, serviceChar
 /**
  * Generates an instant WhatsApp message with UPI payment collection link
  */
-export function generateWhatsAppUpiLink({ friendName, amount, upiId = 'manoj@upi', billTitle = 'Dinner' }) {
+export function generateWhatsAppUpiLink({ friendName, amount, upiId = 'yourname@upi', payeeName = 'User', billTitle = 'Dinner' }) {
   const cleanAmount = Number(amount || 0).toFixed(2)
-  const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent('Manoj Shankar')}&am=${cleanAmount}&cu=INR&tn=${encodeURIComponent(`Split for ${billTitle}`)}`
+  const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${cleanAmount}&cu=INR&tn=${encodeURIComponent(`Split for ${billTitle}`)}`
   
   const msg = `Hey ${friendName}! Here is your split for *${billTitle}*: ₹${cleanAmount}.\n\nTap to pay instantly via any UPI app (GPay / PhonePe / Paytm):\n${upiLink}`
   return `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`

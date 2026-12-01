@@ -36,9 +36,21 @@ export default function Login() {
   }, [newPassword])
 
   useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const savedNotice = window.sessionStorage.getItem('ft_session_expired_notice')
+      if (savedNotice) {
+        window.sessionStorage.removeItem('ft_session_expired_notice')
+        setError(savedNotice)
+      } else if (params.get('reason') === 'session_expired') {
+        setError('Your session expired and you were signed out. Please sign in again.')
+      }
+    } catch {}
+
     if (typeof window !== 'undefined' && window.location.hash.includes('type=recovery')) {
       setIsRecoveryMode(true)
     }
+    if (!supabase?.auth) return undefined
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') {
         setIsRecoveryMode(true)

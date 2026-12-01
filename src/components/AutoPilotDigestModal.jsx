@@ -162,23 +162,23 @@ export default function AutoPilotDigestModal({ isOpen, onClose, isEmbedded = fal
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* Card 1: Bills Due */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-            <div className="flex items-center justify-between text-gray-400">
+            <div className="flex items-center justify-between text-gray-600 dark:text-slate-300">
               <span className="text-[10px] uppercase font-bold">Upcoming Bills</span>
-              <Calendar className="h-4 w-4 text-rose-500" />
+              <Calendar className="h-4 w-4 text-rose-600 dark:text-rose-400" />
             </div>
             <span className="text-lg font-black text-gray-900 dark:text-white block">
               {formatCurrency(digest.totalDuesAmount)}
             </span>
-            <span className="text-[11px] text-gray-500">{digest.dueSoonBills.length} dues in next 5 days</span>
+            <span className="text-[11px] text-gray-600 dark:text-slate-400">{digest.dueSoonBills.length} dues in next 5 days</span>
           </div>
 
           {/* Card 2: Today's Smart Card Float */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-            <div className="flex items-center justify-between text-gray-400">
+            <div className="flex items-center justify-between text-gray-600 dark:text-slate-300">
               <span className="text-[10px] uppercase font-bold">Recommended Card</span>
-              <CreditCard className="h-4 w-4 text-emerald-500" />
+              <CreditCard className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 truncate block">
+            <span className="text-sm font-black text-emerald-700 dark:text-emerald-400 truncate block">
               {digest.topCard ? digest.topCard.card.name.split(' ')[0] : 'Any Card'}
             </span>
             <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
@@ -188,26 +188,26 @@ export default function AutoPilotDigestModal({ isOpen, onClose, isEmbedded = fal
 
           {/* Card 3: Safe Daily Budget */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-            <div className="flex items-center justify-between text-gray-400">
+            <div className="flex items-center justify-between text-gray-600 dark:text-slate-300">
               <span className="text-[10px] uppercase font-bold">Safe Daily Limit</span>
-              <TrendingDown className="h-4 w-4 text-blue-500" />
+              <TrendingDown className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             </div>
-            <span className="text-lg font-black text-blue-600 dark:text-blue-400 block">
+            <span className="text-lg font-black text-blue-700 dark:text-blue-400 block">
               {formatCurrency(digest.safeDailyBudget)}/day
             </span>
-            <span className="text-[11px] text-gray-500">{formatCurrency(digest.budgetRemaining)} remaining</span>
+            <span className="text-[11px] text-gray-600 dark:text-slate-400">{formatCurrency(digest.budgetRemaining)} remaining</span>
           </div>
 
           {/* Card 4: Splitwise Receivables */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-            <div className="flex items-center justify-between text-gray-400">
+            <div className="flex items-center justify-between text-gray-600 dark:text-slate-300">
               <span className="text-[10px] uppercase font-bold">Friends Owe You</span>
-              <Users className="h-4 w-4 text-purple-500" />
+              <Users className="h-4 w-4 text-purple-600 dark:text-purple-400" />
             </div>
-            <span className="text-lg font-black text-purple-600 dark:text-purple-400 block">
+            <span className="text-lg font-black text-purple-700 dark:text-purple-400 block">
               {formatCurrency(digest.totalReceivable)}
             </span>
-            <span className="text-[11px] text-gray-500">{digest.debtors.length} pending collections</span>
+            <span className="text-[11px] text-gray-600 dark:text-slate-400">{digest.debtors.length} pending collections</span>
           </div>
         </div>
 
@@ -217,13 +217,17 @@ export default function AutoPilotDigestModal({ isOpen, onClose, isEmbedded = fal
             <span className="font-bold text-gray-800 dark:text-slate-200 text-xs">Formatted Daily Briefing Preview</span>
             <button
               onClick={handleCopy}
-              className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+              className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline flex items-center gap-1"
             >
-              {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? 'Copied!' : 'Copy Text'}</span>
             </button>
           </div>
-          <pre className="text-[11px] font-mono text-gray-700 dark:text-slate-300 whitespace-pre-wrap max-h-56 overflow-y-auto leading-relaxed">
+          <pre
+            tabIndex={0}
+            aria-label="Formatted Daily Briefing Preview"
+            className="text-[11px] font-mono text-gray-700 dark:text-slate-300 whitespace-pre-wrap max-h-56 overflow-y-auto leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg"
+          >
             {digest.textDigest}
           </pre>
         </div>
@@ -238,7 +242,7 @@ export default function AutoPilotDigestModal({ isOpen, onClose, isEmbedded = fal
           <div className="flex items-center gap-2">
             <button
               onClick={handleWhatsAppDispatch}
-              className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all"
+              className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all"
             >
               <Send className="h-3.5 w-3.5" />
               <span>WhatsApp Me</span>
@@ -246,7 +250,7 @@ export default function AutoPilotDigestModal({ isOpen, onClose, isEmbedded = fal
 
             <button
               onClick={handleTelegramDispatch}
-              className="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all"
+              className="px-3 py-2 bg-sky-700 hover:bg-sky-800 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all"
             >
               <Send className="h-3.5 w-3.5" />
               <span>Telegram</span>

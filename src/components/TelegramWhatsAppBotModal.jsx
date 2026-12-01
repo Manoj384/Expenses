@@ -5,7 +5,6 @@ import { supabase } from '../lib/supabaseClient'
 import { formatCurrency } from '../utils/formatCurrency'
 import { parseBotMessage } from '../utils/botParser'
 import { enrichFundsWithCachedNavs } from '../utils/mfApi'
-import savedGrowwData from '../data/groww_holdings.json'
 import {
   Send,
   Bot,
@@ -78,14 +77,22 @@ export default function TelegramWhatsAppBotModal({ isOpen, onClose, isEmbedded =
 
     // 1. Handle Portfolio Query
     if (parsed.intent === 'QUERY_PORTFOLIO') {
-      let mfList = savedGrowwData
-      try {
-        const cached = localStorage.getItem('ft_cached_mutual_funds')
-        if (cached) {
-          const p = JSON.parse(cached)
-          if (Array.isArray(p) && p.length > 0) mfList = p
-        }
-      } catch {}
+      let mfList = []
+      if (user && supabase) {
+        try {
+          const { data } = await supabase.from('mutual_funds').select('*').eq('user_id', user.id)
+          if (Array.isArray(data)) mfList = data
+        } catch {}
+      }
+      if (mfList.length === 0) {
+        try {
+          const cached = localStorage.getItem('ft_cached_mutual_funds')
+          if (cached) {
+            const p = JSON.parse(cached)
+            if (Array.isArray(p)) mfList = p
+          }
+        } catch {}
+      }
 
       const enriched = enrichFundsWithCachedNavs(mfList)
       const totalInvested = enriched.reduce((s, f) => s + parseFloat(f.invested_amount || 0), 0)
@@ -515,6 +522,7 @@ serve(async (req) => {
               />
               <button
                 type="submit"
+                aria-label="Send message"
                 className="p-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-xs transition-colors flex items-center justify-center flex-shrink-0"
               >
                 <Send className="h-4 w-4" />

@@ -17,6 +17,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 
+import { logger } from '../utils/logger.js'
 const SAMPLE_MESSAGES = [
   'Paid 450 to Swiggy via UPI for dinner',
   'HDFC Bank: Rs 1,850.00 debited from a/c **4921 to SHELL PETROL on 28-SEP-26. UPI: 987654321',
@@ -59,7 +60,7 @@ export default function QuickIngestModal({ isOpen = true, onClose = () => {}, on
       }, 1500)
     } catch (err) {
       hapticError()
-      console.warn('Quick ingest error:', err)
+      logger.warn('Quick ingest error:', err)
     } finally {
       setSaving(false)
     }
@@ -215,9 +216,11 @@ export default function QuickIngestModal({ isOpen = true, onClose = () => {}, on
                 POST {window.location.origin}/api/webhook/ingest
               </span>
               <button
+                type="button"
                 onClick={handleCopyWebhook}
                 className="text-white hover:text-emerald-300 p-1 shrink-0"
                 title="Copy Webhook Endpoint"
+                aria-label="Copy Webhook Endpoint"
               >
                 {copiedUrl ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
               </button>

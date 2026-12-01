@@ -4,11 +4,11 @@
 export function formatCurrency(amount, currencyCode = 'INR') {
   if (amount === null || amount === undefined || isNaN(amount)) return '₹0'
 
-  let activeCode = currencyCode
+  let activeCode = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode) ? currencyCode : 'INR'
   try {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('ft_selected_currency')
-      if (saved) activeCode = saved
+      if (saved && /^[A-Z]{3}$/.test(saved)) activeCode = saved
     }
   } catch {}
 
@@ -34,11 +34,11 @@ export function formatCurrency(amount, currencyCode = 'INR') {
 export function formatCurrencyShort(amount, currencyCode = 'INR') {
   if (!amount) return '₹0'
 
-  let activeCode = currencyCode
+  let activeCode = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode) ? currencyCode : 'INR'
   try {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('ft_selected_currency')
-      if (saved) activeCode = saved
+      if (saved && /^[A-Z]{3}$/.test(saved)) activeCode = saved
     }
   } catch {}
 

@@ -5,11 +5,13 @@ import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import SkeletonPage from '../components/SkeletonLoader'
+import EmptyState from '../components/EmptyState'
 import { retryFetch } from '../utils/retryFetch'
 import { formatCurrency, formatCurrencyShort } from '../utils/formatCurrency'
 import { formatDate, formatTime, formatDateTime, today, currentTime } from '../utils/dateUtils'
-import defaultSips from '../data/default_sips.json'
 import { fireMilestoneConfetti } from '../utils/confetti'
+import { MAX_FINANCE_AMOUNT, createGoalSchema, goalContributionSchema, validateWithSchema } from '../utils/formSchemas'
+import { fetchGoalMetadataMap, upsertGoalMetadata } from '../features/goals/utils/goalMetadataSync'
 import {
   Target,
   Plus,
@@ -107,7 +109,7 @@ export default function Goals({ isEmbedded = false }) {
     return DEFAULT_GOALS
   })
 
-  const [sips, setSips] = useState(defaultSips)
+  const [sips, setSips] = useState([])
   const [paymentMethods, setPaymentMethods] = useState(STANDARD_PAYMENT_METHODS)
 
   const [sipLinks, setSipLinks] = useState(() => {
@@ -182,7 +184,7 @@ export default function Goals({ isEmbedded = false }) {
     if (!user) return
     setError('')
     try {
-      const [goalsRes, sipsRes, pmRes] = await Promise.allSettled([
+      const [goalsRes, sipsRes, pmRes, remoteMetaRes] = await Promise.allSettled([
         supabase
           .from('goals')
           .select('*')
@@ -197,13 +199,42 @@ export default function Goals({ isEmbedded = false }) {
           .select('id, name, type')
           .eq('user_id', user.id)
           .order('name'),
+        fetchGoalMetadataMap(user.id),
       ])
+
+      const remoteMeta = remoteMetaRes.status === 'fulfilled' ? remoteMetaRes.value : null
+      if (remoteMeta) {
+        if (Object.keys(remoteMeta.sipLinks).length > 0) {
+          setSipLinks((prev) => {
+            const merged = { ...prev, ...remoteMeta.sipLinks }
+            try { localStorage.setItem('ft_goal_sip_links', JSON.stringify(merged)) } catch {}
+            return merged
+          })
+        }
+        if (Object.keys(remoteMeta.goalNotes).length > 0) {
+          setGoalNotes((prev) => {
+            const merged = { ...prev, ...remoteMeta.goalNotes }
+            try { localStorage.setItem('ft_goal_notes', JSON.stringify(merged)) } catch {}
+            return merged
+          })
+        }
+        if (Object.keys(remoteMeta.goalContributions).length > 0) {
+          setGoalContributions((prev) => {
+            const merged = { ...prev, ...remoteMeta.goalContributions }
+            try { localStorage.setItem('ft_goal_contributions', JSON.stringify(merged)) } catch {}
+            return merged
+          })
+        }
+      }
 
       const savedNotes = (() => {
         try {
-          return JSON.parse(localStorage.getItem('ft_goal_notes') || '{}')
+          return {
+            ...JSON.parse(localStorage.getItem('ft_goal_notes') || '{}'),
+            ...(remoteMeta?.goalNotes || {}),
+          }
         } catch {
-          return {}
+          return remoteMeta?.goalNotes || {}
         }
       })()
 
@@ -252,10 +283,24 @@ export default function Goals({ isEmbedded = false }) {
   const overallProgress = totalTarget > 0 ? (totalSaved / totalTarget) * 100 : 0
 
   // 1. SAVE / EDIT GOAL
+  const [goalFormError, setGoalFormError] = useState('')
+  const [contributeFormError, setContributeFormError] = useState('')
+
   const handleSaveGoal = async (e) => {
     e.preventDefault()
-    if (!form.name.trim() || !form.target_amount) {
-      setError('Please provide goal name and target amount.')
+    setGoalFormError('')
+    const schema = createGoalSchema({ isEdit: Boolean(editTarget) })
+    const validation = validateWithSchema(schema, {
+      name: form.name,
+      target_amount: form.target_amount,
+      current_amount: form.current_amount || '0',
+      target_date: form.target_date || '',
+      category: form.category || 'Savings',
+      notes: form.notes || '',
+    })
+    if (!validation.valid) {
+      setGoalFormError(validation.firstError)
+      setError(validation.firstError)
       return
     }
     if (saving) return
@@ -313,7 +358,7 @@ export default function Goals({ isEmbedded = false }) {
         flash('New Financial Goal created!')
       }
 
-      // Persist SIP linkage & Notes locally
+      // Persist SIP linkage & Notes locally + sync to RLS goal_metadata table
       if (savedId) {
         const updatedLinks = { ...sipLinks, [savedId]: selectedSipId || null }
         setSipLinks(updatedLinks)
@@ -322,6 +367,16 @@ export default function Goals({ isEmbedded = false }) {
         const updatedNotes = { ...goalNotes, [savedId]: form.notes.trim() || null }
         setGoalNotes(updatedNotes)
         localStorage.setItem('ft_goal_notes', JSON.stringify(updatedNotes))
+
+        if (user) {
+          await upsertGoalMetadata({
+            userId: user.id,
+            goalId: savedId,
+            sipId: selectedSipId || null,
+            notes: form.notes.trim() || null,
+            contributions: goalContributions[savedId] || [],
+          })
+        }
       }
 
       setShowAddModal(false)
@@ -366,8 +421,17 @@ export default function Goals({ isEmbedded = false }) {
   // 3. HANDLE SUBMIT CONTRIBUTION (ADD OR EDIT)
   const handleContribute = async (e) => {
     e.preventDefault()
-    const amt = parseFloat(contributeForm.amount)
-    if (!amt || amt <= 0 || !activeGoal || saving) return
+    setContributeFormError('')
+    const contribValidation = validateWithSchema(goalContributionSchema, {
+      amount: contributeForm.amount,
+      date: contributeForm.date,
+    })
+    if (!contribValidation.valid) {
+      setContributeFormError(contribValidation.firstError)
+      return
+    }
+    const amt = contribValidation.data.amount
+    if (!activeGoal || saving) return
 
     setSaving(true)
     setError('')
@@ -475,6 +539,12 @@ export default function Goals({ isEmbedded = false }) {
       if (user && isUuid(activeGoal.id)) {
         try {
           await supabase.from('goals').update({ current_amount: newGoalCurrentAmount }).eq('id', activeGoal.id)
+          const latestGoalContribs = JSON.parse(localStorage.getItem('ft_goal_contributions') || '{}')[activeGoal.id] || []
+          await upsertGoalMetadata({
+            userId: user.id,
+            goalId: activeGoal.id,
+            contributions: latestGoalContribs,
+          })
         } catch {}
       }
 
@@ -525,6 +595,13 @@ export default function Goals({ isEmbedded = false }) {
       const updatedAll = { ...goalContributions, [goalId]: filtered }
       setGoalContributions(updatedAll)
       localStorage.setItem('ft_goal_contributions', JSON.stringify(updatedAll))
+      if (user && isUuid(goalId)) {
+        await upsertGoalMetadata({
+          userId: user.id,
+          goalId,
+          contributions: filtered,
+        })
+      }
 
       const updatedGoals = goals.map((g) => (g.id === goalId ? { ...g, current_amount: newAmt } : g))
       persistGoalsLocally(updatedGoals)
@@ -593,34 +670,36 @@ export default function Goals({ isEmbedded = false }) {
         <SkeletonPage type="goals" />
       ) : (
       <>
-      {/* Top Banner */}
-      <div className="card mb-6 bg-gradient-to-r from-emerald-950 via-teal-900 to-slate-900 text-white p-6 border-none shadow-xl">
+      {/* Top Overview Header (Crisp Surface Aesthetic) */}
+      <div className="card mb-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <span className="bg-emerald-500/20 text-emerald-300 text-xs px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5 mb-2">
-              <Target className="h-3 w-3 text-emerald-400" />
+          <div className="flex-1">
+            <span className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-900/60 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1.5 mb-2">
+              <Target className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               Target Goals & Milestones
             </span>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              {formatCurrency(totalSaved)} <span className="text-sm font-normal text-teal-200">saved of {formatCurrency(totalTarget)}</span>
+            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {formatCurrency(totalSaved)} <span className="text-sm font-normal text-slate-600 dark:text-slate-400">saved of {formatCurrency(totalTarget)}</span>
             </h2>
-            <div className="w-full max-w-md bg-white/10 rounded-full h-2.5 mt-3 overflow-hidden">
+            <div className="w-full max-w-md bg-slate-100 dark:bg-slate-800 rounded-full h-2.5 mt-3 overflow-hidden">
               <div
-                className="bg-emerald-400 h-2.5 rounded-full transition-all duration-500"
+                className="bg-emerald-600 dark:bg-emerald-400 h-2.5 rounded-full transition-all duration-500"
                 style={{ width: `${Math.min(overallProgress, 100)}%` }}
               ></div>
             </div>
-            <p className="text-xs text-teal-200 mt-1.5 font-medium">
-              {overallProgress.toFixed(1)}% Overall Goal Completion Across {goals.length} Goals
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 font-medium tabular-nums">
+              {overallProgress.toFixed(1)}% Overall Goal Completion Across {goals.length} {goals.length === 1 ? 'Goal' : 'Goals'}
             </p>
           </div>
 
           <div>
             <button
+              type="button"
               onClick={() => {
                 const defaultDate = new Date()
                 defaultDate.setFullYear(defaultDate.getFullYear() + 1)
                 setEditTarget(null)
+                setGoalFormError('')
                 setForm({
                   name: '',
                   target_amount: '',
@@ -631,15 +710,47 @@ export default function Goals({ isEmbedded = false }) {
                 })
                 setShowAddModal(true)
               }}
-              className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+              className="btn-primary text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Plus className="h-4 w-4" /> Create New Goal
+              <Plus className="h-4 w-4" />
+              <span>Create New Goal</span>
             </button>
           </div>
         </div>
       </div>
 
       {/* Goals Cards Grid */}
+      {goals.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            icon={Target}
+            title="No financial goals created yet"
+            description="Set a target corpus and timeline for your emergency fund, house, travel, or retirement."
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultDate = new Date()
+                  defaultDate.setFullYear(defaultDate.getFullYear() + 1)
+                  setEditTarget(null)
+                  setForm({
+                    name: '',
+                    target_amount: '',
+                    current_amount: '0',
+                    target_date: defaultDate.toISOString().slice(0, 10),
+                    category: 'Savings',
+                    notes: '',
+                  })
+                  setShowAddModal(true)
+                }}
+                className="btn-primary text-xs px-4 py-2 inline-flex items-center gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" /> Create New Goal
+              </button>
+            }
+          />
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {goals.map((goal) => {
           const target = parseFloat(goal.target_amount || 0)
@@ -772,7 +883,7 @@ export default function Goals({ isEmbedded = false }) {
               >
                 <button
                   onClick={(e) => openContributeModal(goal, null, e)}
-                  className="btn btn-primary text-xs flex-1 flex items-center justify-center gap-1 py-1.5 shadow-xs cursor-pointer"
+                  className="btn-primary text-xs flex-1 flex items-center justify-center gap-1 py-1.5 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Money
                 </button>
@@ -824,6 +935,7 @@ export default function Goals({ isEmbedded = false }) {
           )
         })}
       </div>
+      )}
 
       {/* Goal Details & Transactions History Modal */}
       {selectedGoalForDetails && (
@@ -859,7 +971,7 @@ export default function Goals({ isEmbedded = false }) {
                     <span className={`text-xs font-bold px-3 py-1 rounded-full ${
                       isComplete ? 'bg-emerald-400 text-emerald-950' : 'bg-white/20 text-white'
                     }`}>
-                      {isComplete ? '🎉 Milestone Complete' : `${progress.toFixed(1)}% Achieved`}
+                      {isComplete ? 'Milestone Complete' : `${progress.toFixed(1)}% Achieved`}
                     </span>
                   </div>
 
@@ -924,7 +1036,7 @@ export default function Goals({ isEmbedded = false }) {
                     </h4>
                     <button
                       onClick={() => openContributeModal(goal, null)}
-                      className="btn btn-primary text-xs py-1.5 px-3 flex items-center gap-1 shadow-xs cursor-pointer"
+                      className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add Money Now
                     </button>
@@ -934,10 +1046,55 @@ export default function Goals({ isEmbedded = false }) {
                     <div className="p-8 text-center bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
                       <Receipt className="h-8 w-8 text-slate-400 mx-auto mb-2" />
                       <p className="font-semibold text-slate-700 dark:text-slate-300 text-sm">No transaction contributions recorded yet</p>
-                      <p className="text-xs text-slate-400 mt-0.5">Click "Add Money Now" above to record a new payment contribution with date, time, and method.</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Click "Add Money Now" above to record a new payment contribution with date, time, and method.</p>
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-slate-100 dark:border-slate-800">
+                    <>
+                    {/* Mobile-Native Card Rows */}
+                    <div className="sm:hidden space-y-2.5">
+                      {contributions.map((c) => (
+                        <div key={c.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                                {formatDate(c.date)} · <span className="font-mono text-slate-500 dark:text-slate-400">{formatTime(c.time || c.created_at)}</span>
+                              </div>
+                              <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
+                                <Smartphone className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                {c.payment_method || 'Online'}
+                              </span>
+                            </div>
+                            <span className="font-bold text-emerald-700 dark:text-emerald-400 text-sm tabular-nums">
+                              +{formatCurrency(c.amount)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60">
+                            <span className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                              {c.notes || 'No notes'}
+                            </span>
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <button
+                                onClick={() => openContributeModal(goal, c)}
+                                className="p-1.5 text-slate-500 hover:text-indigo-600 rounded transition-colors cursor-pointer"
+                                aria-label="Edit Contribution"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setDeleteContributionTarget({ goalId: goal.id, contribution: c })}
+                                className="p-1.5 text-slate-500 hover:text-rose-600 rounded transition-colors cursor-pointer"
+                                aria-label="Delete Contribution"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-100 dark:border-slate-800">
                       <table className="w-full text-xs">
                         <thead>
                           <tr className="bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-100 dark:border-slate-700">
@@ -998,6 +1155,7 @@ export default function Goals({ isEmbedded = false }) {
                         </tbody>
                       </table>
                     </div>
+                    </>
                   )}
                 </div>
 
@@ -1017,7 +1175,7 @@ export default function Goals({ isEmbedded = false }) {
                         })
                         setShowAddModal(true)
                       }}
-                      className="btn btn-secondary text-xs flex items-center gap-1 py-1.5"
+                      className="btn-secondary text-xs flex items-center gap-1 py-1.5"
                     >
                       <Pencil className="h-3.5 w-3.5" /> Edit Goal
                     </button>
@@ -1031,7 +1189,7 @@ export default function Goals({ isEmbedded = false }) {
 
                   <button
                     onClick={() => setSelectedGoalForDetails(null)}
-                    className="btn btn-secondary text-xs"
+                    className="btn-secondary text-xs"
                   >
                     Close
                   </button>
@@ -1049,18 +1207,24 @@ export default function Goals({ isEmbedded = false }) {
           onClose={() => {
             setShowAddModal(false)
             setSelectedSipId('')
+            setGoalFormError('')
           }}
           title={editTarget ? 'Edit Financial Goal' : 'Create Financial Goal'}
         >
           <form onSubmit={handleSaveGoal} className="space-y-4">
+            {goalFormError && (
+              <div role="alert" className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-300 text-xs px-3 py-2.5 rounded-lg">
+                {goalFormError}
+              </div>
+            )}
             <div>
               <label className="label">Goal Name</label>
               <input
                 type="text"
-                placeholder="e.g. 🏠 House Down Payment, 🎓 Higher Education"
+                placeholder="e.g. House Down Payment, Higher Education"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="input"
+                className="input-field text-sm"
                 required
               />
             </div>
@@ -1070,10 +1234,13 @@ export default function Goals({ isEmbedded = false }) {
                 <label className="label">Target Amount (₹)</label>
                 <input
                   type="number"
+                  min="1"
+                  max={MAX_FINANCE_AMOUNT}
+                  step="any"
                   placeholder="e.g. 500000"
                   value={form.target_amount}
                   onChange={(e) => setForm({ ...form, target_amount: e.target.value })}
-                  className="input"
+                  className="input-field text-sm"
                   required
                 />
               </div>
@@ -1081,10 +1248,13 @@ export default function Goals({ isEmbedded = false }) {
                 <label className="label">Already Saved (₹)</label>
                 <input
                   type="number"
+                  min="0"
+                  max={MAX_FINANCE_AMOUNT}
+                  step="any"
                   placeholder="0"
                   value={form.current_amount}
                   onChange={(e) => setForm({ ...form, current_amount: e.target.value })}
-                  className="input"
+                  className="input-field text-sm"
                 />
               </div>
             </div>
@@ -1094,9 +1264,10 @@ export default function Goals({ isEmbedded = false }) {
                 <label className="label">Target Date (Optional)</label>
                 <input
                   type="date"
+                  min={editTarget ? undefined : today()}
                   value={form.target_date}
                   onChange={(e) => setForm({ ...form, target_date: e.target.value })}
-                  className="input"
+                  className="input-field text-sm"
                 />
               </div>
               <div>
@@ -1104,7 +1275,7 @@ export default function Goals({ isEmbedded = false }) {
                 <select
                   value={form.category}
                   onChange={(e) => setForm({ ...form, category: e.target.value })}
-                  className="input"
+                  className="input-field text-sm"
                 >
                   <option value="Savings">Savings Reserve</option>
                   <option value="Emergency">Emergency Fund</option>
@@ -1120,7 +1291,7 @@ export default function Goals({ isEmbedded = false }) {
               <select
                 value={selectedSipId}
                 onChange={(e) => setSelectedSipId(e.target.value)}
-                className="input text-xs"
+                className="input-field text-xs"
               >
                 <option value="">-- No Linked SIP --</option>
                 {sips.map((s) => (
@@ -1141,7 +1312,7 @@ export default function Goals({ isEmbedded = false }) {
                 placeholder="e.g. Target 20% down payment by Dec 2028"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="input"
+                className="input-field text-sm"
               />
             </div>
 
@@ -1149,14 +1320,14 @@ export default function Goals({ isEmbedded = false }) {
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="btn btn-secondary text-xs cursor-pointer"
+                className="btn-secondary text-xs cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="btn btn-primary text-xs cursor-pointer"
+                className="btn-primary text-xs cursor-pointer"
               >
                 {saving ? 'Saving...' : editTarget ? 'Update Goal' : 'Create Goal'}
               </button>
@@ -1172,6 +1343,7 @@ export default function Goals({ isEmbedded = false }) {
           onClose={() => {
             setShowContributeModal(false)
             setEditContributionTarget(null)
+            setContributeFormError('')
           }}
           title={
             editContributionTarget
@@ -1180,17 +1352,23 @@ export default function Goals({ isEmbedded = false }) {
           }
         >
           <form onSubmit={handleContribute} className="space-y-4">
+            {contributeFormError && (
+              <div role="alert" className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-300 text-xs px-3 py-2.5 rounded-lg">
+                {contributeFormError}
+              </div>
+            )}
             {/* Amount */}
             <div>
               <label className="label">Contribution Amount (₹)</label>
               <input
                 type="number"
                 min="1"
+                max={MAX_FINANCE_AMOUNT}
                 step="any"
                 placeholder="e.g. 5000"
                 value={contributeForm.amount}
                 onChange={(e) => setContributeForm({ ...contributeForm, amount: e.target.value })}
-                className="input text-lg font-bold"
+                className="input-field text-lg font-bold"
                 autoFocus
                 required
               />
@@ -1224,7 +1402,7 @@ export default function Goals({ isEmbedded = false }) {
                     payment_method_name: selectedObj?.name || 'UPI',
                   })
                 }}
-                className="input text-xs"
+                className="input-field text-xs"
               >
                 {paymentMethods.map((pm) => (
                   <option key={pm.id} value={pm.id}>
@@ -1245,7 +1423,7 @@ export default function Goals({ isEmbedded = false }) {
                   type="date"
                   value={contributeForm.date}
                   onChange={(e) => setContributeForm({ ...contributeForm, date: e.target.value })}
-                  className="input font-medium"
+                  className="input-field font-medium"
                   required
                 />
               </div>
@@ -1259,7 +1437,7 @@ export default function Goals({ isEmbedded = false }) {
                   type="time"
                   value={contributeForm.time}
                   onChange={(e) => setContributeForm({ ...contributeForm, time: e.target.value })}
-                  className="input font-mono font-medium"
+                  className="input-field font-mono font-medium"
                   required
                 />
               </div>
@@ -1273,7 +1451,7 @@ export default function Goals({ isEmbedded = false }) {
                 placeholder="e.g. Diwali bonus, Monthly savings allocation"
                 value={contributeForm.notes}
                 onChange={(e) => setContributeForm({ ...contributeForm, notes: e.target.value })}
-                className="input"
+                className="input-field text-sm"
               />
             </div>
 
@@ -1284,14 +1462,14 @@ export default function Goals({ isEmbedded = false }) {
                   setShowContributeModal(false)
                   setEditContributionTarget(null)
                 }}
-                className="btn btn-secondary text-xs cursor-pointer"
+                className="btn-secondary text-xs cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="btn btn-primary text-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-primary text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <Check className="h-3.5 w-3.5" />
                 {saving

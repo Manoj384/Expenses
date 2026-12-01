@@ -1,6 +1,14 @@
-import { useState } from 'react'
-import { CheckCircle2, XCircle, ArrowUpRight, ArrowDownLeft, Calendar, Tag, FileText } from 'lucide-react'
+import { CheckCircle2, XCircle, ArrowUpRight, ArrowDownLeft, Calendar, Tag, FileText, Sparkles } from 'lucide-react'
 import { formatCurrency } from '../utils/formatCurrency'
+
+const ACTION_TITLES = {
+  ADD_TRANSACTION: 'AI Proposed Transaction',
+  CREATE_BUDGET: 'AI Proposed Budget Cap',
+  CREATE_GOAL: 'AI Proposed Savings Goal',
+  CREATE_BILL: 'AI Proposed Recurring Bill',
+  CREATE_SIP: 'AI Proposed SIP Schedule',
+  CREATE_DEBT: 'AI Proposed Debt / Loan',
+}
 
 export default function TransactionConfirmationCard({
   proposal,
@@ -10,7 +18,83 @@ export default function TransactionConfirmationCard({
 }) {
   if (!proposal || !proposal.data) return null
 
-  const { type = 'expense', amount = 0, note = '', date = '', category = '' } = proposal.data
+  const action = proposal.action || 'ADD_TRANSACTION'
+  const data = proposal.data
+
+  if (action !== 'ADD_TRANSACTION') {
+    const primaryAmount =
+      data.monthly_limit ?? data.target_amount ?? data.amount ?? data.outstanding ?? 0
+    const primaryName = data.category || data.name || 'Item'
+    const metaText =
+      action === 'CREATE_BILL'
+        ? `Due day ${data.due_day || 5} • Monthly`
+        : action === 'CREATE_SIP'
+        ? `Frequency: ${data.frequency || 'monthly'}`
+        : action === 'CREATE_DEBT' && data.emi
+        ? `EMI: ${formatCurrency(data.emi)}/mo`
+        : action === 'CREATE_BUDGET'
+        ? 'Monthly spending limit'
+        : 'Long-term target'
+
+    return (
+      <div className="bg-gradient-to-br from-blue-50 to-indigo-50/50 dark:from-slate-800/90 dark:to-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 rounded-2xl p-4 my-3 shadow-sm transition-all">
+        <div className="flex items-center justify-between pb-3 border-b border-blue-100 dark:border-slate-700/60">
+          <div className="flex items-center gap-2">
+            <div className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wider">
+                {ACTION_TITLES[action] || 'AI Proposed Action'}
+              </h4>
+              <p className="text-[11px] text-gray-500 dark:text-slate-400">
+                Requires your confirmation before database save
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 my-3.5 text-xs">
+          <div className="bg-white/80 dark:bg-slate-900/60 p-2.5 rounded-xl border border-gray-100 dark:border-slate-800">
+            <p className="text-[10px] text-gray-500 font-semibold mb-0.5">Name / Category</p>
+            <p className="font-bold text-gray-900 dark:text-white truncate">{primaryName}</p>
+          </div>
+          <div className="bg-white/80 dark:bg-slate-900/60 p-2.5 rounded-xl border border-gray-100 dark:border-slate-800">
+            <p className="text-[10px] text-gray-500 font-semibold mb-0.5">Amount</p>
+            <p className="font-extrabold text-base text-gray-900 dark:text-white tabular-nums">
+              {formatCurrency(primaryAmount)}
+            </p>
+          </div>
+          <div className="bg-white/80 dark:bg-slate-900/60 p-2.5 rounded-xl border border-gray-100 dark:border-slate-800 col-span-2">
+            <p className="text-[11px] text-gray-600 dark:text-slate-300 font-medium">{metaText}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => onConfirm(data, action)}
+            disabled={loading}
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all disabled:opacity-50"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>{loading ? 'Saving...' : 'Confirm & Save'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={loading}
+            className="px-3 py-2 bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-300 border border-gray-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition-all flex items-center gap-1"
+          >
+            <XCircle className="h-4 w-4 text-gray-400" />
+            <span>Cancel</span>
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const { type = 'expense', amount = 0, note = '', date = '', category = '' } = data
   const isIncome = type === 'income'
 
   return (
@@ -39,7 +123,7 @@ export default function TransactionConfirmationCard({
       <div className="grid grid-cols-2 gap-3 my-3.5 text-xs">
         <div className="bg-white/80 dark:bg-slate-900/60 p-2.5 rounded-xl border border-gray-100 dark:border-slate-800">
           <p className="text-[10px] text-gray-400 font-semibold mb-0.5">Amount</p>
-          <p className="font-extrabold text-base text-gray-900 dark:text-white">
+          <p className="font-extrabold text-base text-gray-900 dark:text-white tabular-nums">
             {formatCurrency(amount)}
           </p>
         </div>
@@ -73,22 +157,22 @@ export default function TransactionConfirmationCard({
       <div className="flex items-center gap-2 pt-1">
         <button
           type="button"
-          onClick={() => onConfirm(proposal.data)}
+          onClick={() => onConfirm(data, 'ADD_TRANSACTION')}
           disabled={loading}
           className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition-all disabled:opacity-50"
         >
           <CheckCircle2 className="h-4 w-4" />
-          {loading ? 'Saving...' : 'Confirm & Add Transaction'}
+          <span>{loading ? 'Saving...' : 'Confirm & Save'}</span>
         </button>
 
         <button
           type="button"
           onClick={onCancel}
           disabled={loading}
-          className="py-2 px-3 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-300 rounded-xl text-xs font-semibold transition-all disabled:opacity-50 flex items-center gap-1"
+          className="px-3 py-2 bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-300 border border-gray-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition-all flex items-center gap-1"
         >
-          <XCircle className="h-4 w-4" />
-          Dismiss
+          <XCircle className="h-4 w-4 text-gray-400" />
+          <span>Cancel</span>
         </button>
       </div>
     </div>

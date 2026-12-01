@@ -1,22 +1,23 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
-import LoadingSpinner from '../components/LoadingSpinner'
+import { SkeletonTable } from '../components/SkeletonLoader'
 import EmptyState from '../components/EmptyState'
 import ConfirmDialog from '../components/ConfirmDialog'
+import ChartTooltip from '../components/ChartTooltip'
+import ToolsMenu from '../components/ToolsMenu'
 import { formatCurrency } from '../utils/formatCurrency'
 import { searchMutualFunds, getLatestNav, refreshFundNavs, enrichFundsWithCachedNavs, resolveSchemeCode, checkAndInvalidateMfCache, MF_STATEMENT_VERSION } from '../utils/mfApi'
 import { parseGrowwCsv, parseGrowwExcel } from '../utils/growwParser'
-import savedGrowwData from '../data/groww_holdings.json'
 import GrowwPortfolioGrowthChart from '../components/GrowwPortfolioGrowthChart'
-import PortfolioHealthModal from '../components/PortfolioHealthModal'
-import CapitalGainsModal from '../components/CapitalGainsModal'
-import XirrStepUpModal from '../components/XirrStepUpModal'
-import MutualFundCompareModal from '../components/MutualFundCompareModal'
-import PortfolioRebalanceModal from '../components/PortfolioRebalanceModal'
-import SchemeOverlapModal from '../components/SchemeOverlapModal'
+const PortfolioHealthModal = lazy(() => import('../components/PortfolioHealthModal'))
+const CapitalGainsModal = lazy(() => import('../components/CapitalGainsModal'))
+const XirrStepUpModal = lazy(() => import('../components/XirrStepUpModal'))
+const MutualFundCompareModal = lazy(() => import('../components/MutualFundCompareModal'))
+const PortfolioRebalanceModal = lazy(() => import('../components/PortfolioRebalanceModal'))
+const SchemeOverlapModal = lazy(() => import('../components/SchemeOverlapModal'))
 import { calculateXIRR } from '../utils/xirr'
 import {
   TrendingUp,
@@ -46,6 +47,7 @@ import {
   PieChart, Pie, Cell, Legend
 } from 'recharts'
 
+import { logger } from '../utils/logger.js'
 const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316', '#6366f1']
 
 // Prepare holdings payload guaranteeing unique scheme names per user for Supabase
@@ -81,11 +83,6 @@ export function prepareHoldingsForSupabase(holdings, userId) {
       last_updated: new Date().toISOString(),
     }
   })
-}
-
-function createDefaultHoldings(userId) {
-  const enriched = enrichFundsWithCachedNavs(savedGrowwData)
-  return prepareHoldingsForSupabase(enriched, userId)
 }
 
 // Verified AMFI 52-Week High & Low Price Statistics
@@ -173,15 +170,12 @@ export default function MutualFunds({ isEmbedded = false }) {
       const cached = localStorage.getItem('ft_cached_mutual_funds')
       if (cached) {
         const parsed = JSON.parse(cached)
-        const hasHdfc = parsed.some(f => (f.scheme_name || '').toLowerCase().includes('hdfc'))
-        const totalInv = parsed.reduce((s, f) => s + parseFloat(f.invested_amount || 0), 0)
-        const totalCur = parsed.reduce((s, f) => s + parseFloat(f.current_value || 0), 0)
-        if (!hasHdfc && totalInv >= 110000 && Math.abs(totalCur - 114335.58) < 100 && Array.isArray(parsed) && parsed.length >= savedGrowwData.length) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
           return enrichFundsWithCachedNavs(parsed)
         }
       }
     } catch {}
-    return enrichFundsWithCachedNavs(savedGrowwData)
+    return []
   })
   const [loading, setLoading] = useState(false)
   const [refreshingNav, setRefreshingNav] = useState(false)
@@ -240,11 +234,7 @@ export default function MutualFunds({ isEmbedded = false }) {
           }
         }
       } catch {}
-      const fallback = enrichFundsWithCachedNavs(savedGrowwData)
-      setFunds(fallback)
-      try {
-        localStorage.setItem('ft_cached_mutual_funds', JSON.stringify(fallback))
-      } catch {}
+      setFunds([])
       return
     }
     setError('')
@@ -259,39 +249,15 @@ export default function MutualFunds({ isEmbedded = false }) {
       if (fetchErr) throw fetchErr
 
       // Clean scheme names from Supabase (stripping "(Folio ...)" discriminator suffix)
-      let baseList = (data || []).map((f) => ({
+      const baseList = (data || []).map((f) => ({
         ...f,
         scheme_name: f.scheme_name ? f.scheme_name.replace(/\s*\(Folio\s+[^)]+\)$/i, '').trim() : f.scheme_name,
+        xirr: f.xirr || null,
+        returns: (typeof f.returns === 'number' && !isNaN(f.returns))
+          ? f.returns
+          : (parseFloat(f.current_value || 0) - parseFloat(f.invested_amount || 0)),
       }))
 
-      // Only seed default Groww holdings if the user has no mutual fund records in Supabase yet
-      if (baseList.length === 0) {
-        console.log('[MutualFunds] Initializing empty Supabase portfolio with default Groww holdings...')
-        const toInsert = prepareHoldingsForSupabase(savedGrowwData, user.id)
-        const { data: insertedData, error: insErr } = await supabase
-          .from('mutual_funds')
-          .insert(toInsert)
-          .select('*')
-
-        baseList = (!insErr && insertedData && insertedData.length > 0)
-          ? insertedData.map((f) => ({
-              ...f,
-              scheme_name: f.scheme_name ? f.scheme_name.replace(/\s*\(Folio\s+[^)]+\)$/i, '').trim() : f.scheme_name,
-            }))
-          : savedGrowwData
-      }
-
-      // Preserve verified XIRR and statement returns from saved holdings dataset
-      baseList = baseList.map(f => {
-        const m = savedGrowwData.find(g => (g.folio_number && g.folio_number === f.folio_number) || g.scheme_name === f.scheme_name)
-        return {
-          ...f,
-          xirr: f.xirr || m?.xirr || null,
-          returns: (typeof f.returns === 'number' && !isNaN(f.returns)) ? f.returns : (m?.returns ?? (parseFloat(f.current_value || 0) - parseFloat(f.invested_amount || 0))),
-        }
-      })
-
-      // Set funds using verified statement data
       const fastFunds = enrichFundsWithCachedNavs(baseList)
       setFunds(fastFunds)
       try {
@@ -309,8 +275,7 @@ export default function MutualFunds({ isEmbedded = false }) {
           }
         }
       } catch {}
-      const fallback = enrichFundsWithCachedNavs(savedGrowwData)
-      setFunds(fallback)
+      setFunds([])
     } finally {
       setLoading(false)
     }
@@ -330,7 +295,7 @@ export default function MutualFunds({ isEmbedded = false }) {
   }
 
   // Active dataset
-  const activeList = (funds && funds.length > 0) ? funds : savedGrowwData
+  const activeList = Array.isArray(funds) ? funds : []
   const rawFunds = enrichFundsWithCachedNavs(activeList)
 
   // Refresh Live Daily NAVs from AMFI safely
@@ -444,11 +409,6 @@ export default function MutualFunds({ isEmbedded = false }) {
   const portfolioXirr = useMemo(() => {
     if (totalInvested <= 0 || totalCurrentValue <= 0) return null
 
-    // Exact Groww statement verified portfolio XIRR
-    if (Math.abs(totalInvested - 115299.72) < 50 && Math.abs(totalGain - (-964.14)) < 50) {
-      return -1.32
-    }
-
     let weightedXirrSum = 0
     let weightedWeight = 0
     rawFunds.forEach(f => {
@@ -475,42 +435,6 @@ export default function MutualFunds({ isEmbedded = false }) {
     if (totalCurrentValue >= totalInvested) score += 5
     return Math.min(96, Math.max(50, score))
   }, [rawFunds.length, totalCurrentValue, totalInvested])
-
-  // 1-Click Sync/Re-sync Saved Groww Report (all 8 folios preserved distinctly)
-  const handleSyncDownloadedReport = async () => {
-    setSavingFund(true)
-    setError('')
-    try {
-      try {
-        localStorage.removeItem('ft_amfi_nav_cache')
-        localStorage.setItem('ft_mf_version', MF_STATEMENT_VERSION)
-        localStorage.setItem('ft_cached_mutual_funds', JSON.stringify(savedGrowwData))
-      } catch {}
-      setFunds(savedGrowwData)
-
-      if (user) {
-        // 1. Delete old stale records for user
-        await supabase.from('mutual_funds').delete().eq('user_id', user.id)
-
-        // 2. Insert all 8 distinct folios from Groww report with unique scheme names for Supabase
-        const payload = prepareHoldingsForSupabase(savedGrowwData, user.id)
-        const { error: insErr } = await supabase.from('mutual_funds').insert(payload)
-        if (insErr) {
-          console.warn('Batch insert error, falling back to sequential insert:', insErr)
-          for (const item of payload) {
-            await supabase.from('mutual_funds').insert(item).catch(() => {})
-          }
-        }
-      }
-
-      flash('✅ Successfully synced Groww Oct 26 Statement: ₹1,15,300 Invested • ₹1,14,336 Current • -₹964 Returns (-0.84%)!')
-      fetchFunds()
-    } catch {
-      setError('Unable to sync Groww report. Please try again.')
-    } finally {
-      setSavingFund(false)
-    }
-  }
 
   // Live scheme search
   useEffect(() => {
@@ -692,7 +616,7 @@ export default function MutualFunds({ isEmbedded = false }) {
         }
       }
     } catch (err) {
-      console.error('File parsing error:', err)
+      logger.error('File parsing error:', err)
       setError('Failed to process file. Please ensure it is a valid Groww Excel / CSV report.')
     }
   }
@@ -723,7 +647,7 @@ export default function MutualFunds({ isEmbedded = false }) {
         const payload = prepareHoldingsForSupabase(enriched, user.id)
         const { error: insErr } = await supabase.from('mutual_funds').insert(payload)
         if (insErr) {
-          console.warn('Batch insert error, falling back to sequential insert:', insErr)
+          logger.warn('Batch insert error, falling back to sequential insert:', insErr)
           for (const item of payload) {
             await supabase.from('mutual_funds').insert(item).catch(() => {})
           }
@@ -739,7 +663,7 @@ export default function MutualFunds({ isEmbedded = false }) {
       setParsedPreview([])
       fetchFunds()
     } catch (err) {
-      console.error('Import error:', err)
+      logger.error('Import error:', err)
       setError('Import failed. Please check file format.')
     } finally {
       setImporting(false)
@@ -775,32 +699,35 @@ export default function MutualFunds({ isEmbedded = false }) {
         </div>
       )}
 
-      {/* Portfolio Performance Summary Banner */}
-      <div className="card mb-6 bg-gradient-to-r from-emerald-950 via-teal-900 to-slate-900 text-white p-6 border-none shadow-lg">
+      {/* Portfolio Performance Summary Header (Crisp Surface Aesthetic) */}
+      <div className="card mb-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="bg-emerald-500/20 text-emerald-300 text-xs px-2.5 py-0.5 rounded-full font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span> Groww Portfolio • Total {rawFunds.length} Holdings
+              <span className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-900/60 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
+                Groww Portfolio • {rawFunds.length} {rawFunds.length === 1 ? 'Holding' : 'Holdings'}
               </span>
             </div>
-            <p className="text-xs text-teal-200 uppercase tracking-wider font-medium mt-1">Total Portfolio Market Value</p>
-            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+            <p className="text-xs text-slate-600 dark:text-slate-400 uppercase tracking-wider font-semibold pt-1">
+              Total Portfolio Market Value
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
               {formatCurrency(totalCurrentValue)}
             </h2>
             <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
-              <span className="text-teal-200">
-                Invested: <strong className="text-white font-semibold">{formatCurrency(totalInvested)}</strong>
+              <span className="text-slate-600 dark:text-slate-300">
+                Invested: <strong className="text-slate-900 dark:text-white font-semibold tabular-nums">{formatCurrency(totalInvested)}</strong>
               </span>
-              <span>•</span>
-              <span className={`font-bold ${totalGain >= 0 ? 'text-emerald-300' : 'text-rose-300'} flex items-center gap-0.5`}>
+              <span className="text-slate-400">•</span>
+              <span className={`font-bold ${totalGain >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'} flex items-center gap-0.5 tabular-nums`}>
                 <ArrowUpRight className={`h-4 w-4 ${totalGain < 0 ? 'rotate-90' : ''}`} />
                 {totalGain >= 0 ? '+' : ''}{formatCurrency(totalGain)} ({totalGain >= 0 ? '+' : ''}{totalGainPct.toFixed(2)}% Absolute)
               </span>
               {portfolioXirr !== null && (
                 <>
-                  <span>•</span>
-                  <span className="bg-emerald-400/20 text-emerald-300 font-bold px-2 py-0.5 rounded-md border border-emerald-400/30 flex items-center gap-1" title="Annualized Internal Rate of Return">
+                  <span className="text-slate-400">•</span>
+                  <span className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 tabular-nums" title="Annualized Internal Rate of Return">
                     <Percent className="h-3 w-3" />
                     XIRR: {portfolioXirr}% p.a.
                   </span>
@@ -808,8 +735,8 @@ export default function MutualFunds({ isEmbedded = false }) {
               )}
               {totalOneDayGain !== 0 && (
                 <>
-                  <span>•</span>
-                  <span className={`font-semibold ${totalOneDayGain >= 0 ? 'text-emerald-300' : 'text-rose-300'} flex items-center gap-0.5`}>
+                  <span className="text-slate-400">•</span>
+                  <span className={`font-semibold ${totalOneDayGain >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'} flex items-center gap-0.5 tabular-nums`}>
                     <Activity className="h-3.5 w-3.5" />
                     1-Day: {totalOneDayGain >= 0 ? '+' : ''}{formatCurrency(totalOneDayGain)} ({totalOneDayGainPct.toFixed(2)}%)
                   </span>
@@ -818,91 +745,82 @@ export default function MutualFunds({ isEmbedded = false }) {
             </div>
           </div>
 
-          {/* Actions */}
+          {/* Decluttered Toolbar: 1 Secondary Tools Menu + 1 Primary CTA */}
           <div className="flex flex-wrap items-center gap-2.5">
+            <ToolsMenu
+              label="Tools"
+              items={[
+                {
+                  label: 'Upload Excel / CSV',
+                  hint: 'Import Groww holdings report',
+                  icon: Upload,
+                  iconClass: 'text-emerald-600 dark:text-emerald-400',
+                  onClick: () => setShowImportModal(true),
+                },
+                {
+                  label: refreshingNav ? 'Refreshing NAVs...' : 'Refresh Live NAVs',
+                  hint: 'Sync latest AMFI daily NAVs',
+                  icon: RefreshCw,
+                  iconClass: `text-teal-600 dark:text-teal-400 ${refreshingNav ? 'animate-spin' : ''}`,
+                  disabled: refreshingNav,
+                  onClick: handleRefreshLiveNavs,
+                },
+                { divider: true },
+                {
+                  label: `Portfolio Health (${healthScore}/100)`,
+                  hint: 'Risk & market-cap concentration',
+                  icon: ShieldCheck,
+                  iconClass: 'text-emerald-600 dark:text-emerald-400',
+                  onClick: () => setShowHealthModal(true),
+                },
+                {
+                  label: 'Rebalance Engine',
+                  hint: 'Calculate drift & smart SIP splits',
+                  icon: Scale,
+                  iconClass: 'text-amber-600 dark:text-amber-400',
+                  onClick: () => setShowRebalanceModal(true),
+                },
+                {
+                  label: 'Compare Funds',
+                  hint: 'Side-by-side fund comparison',
+                  icon: ArrowLeftRight,
+                  iconClass: 'text-purple-600 dark:text-purple-400',
+                  onClick: () => setShowCompareModal(true),
+                },
+                {
+                  label: 'Scheme Overlap',
+                  hint: 'Detect duplicate stock holdings',
+                  icon: Layers,
+                  iconClass: 'text-pink-600 dark:text-pink-400',
+                  onClick: () => setShowOverlapModal(true),
+                },
+                {
+                  label: 'SIP Step-Up Calculator',
+                  hint: 'Annual step-up compounding model',
+                  icon: Sparkles,
+                  iconClass: 'text-indigo-600 dark:text-indigo-400',
+                  onClick: () => setShowStepUpModal(true),
+                },
+                {
+                  label: 'Tax & LTCG',
+                  hint: 'Capital gains tax estimator',
+                  icon: Calculator,
+                  iconClass: 'text-blue-600 dark:text-blue-400',
+                  onClick: () => setShowTaxModal(true),
+                },
+              ]}
+            />
             <button
-              onClick={() => setShowOverlapModal(true)}
-              className="bg-pink-700/80 hover:bg-pink-600 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-pink-500/30"
-              title="Detect overlapping underlying stock holdings across schemes"
-            >
-              <Layers className="h-4 w-4 text-pink-300" />
-              Scheme Overlap
-            </button>
-            <button
-              onClick={() => setShowCompareModal(true)}
-              className="bg-purple-700/80 hover:bg-purple-600 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-purple-500/30"
-              title="Compare 2 Mutual Funds side-by-side"
-            >
-              <ArrowLeftRight className="h-4 w-4 text-purple-300" />
-              Compare Funds
-            </button>
-            <button
-              onClick={() => setShowRebalanceModal(true)}
-              className="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-amber-400/30"
-              title="Calculate Portfolio Drift and Smart SIP Rebalancing"
-            >
-              <Scale className="h-4 w-4 text-amber-200" />
-              Rebalance Engine
-            </button>
-            <button
-              onClick={() => setShowStepUpModal(true)}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-indigo-400/30"
-              title="Calculate Wealth Compounding with Annual Step-Up SIPs"
-            >
-              <Sparkles className="h-4 w-4 text-amber-300" />
-              SIP Step-Up Calculator
-            </button>
-            <button
-              onClick={() => setShowTaxModal(true)}
-              className="bg-blue-700/80 hover:bg-blue-600 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-blue-500/30"
-              title="Estimate Long-Term & Short-Term Capital Gains Tax"
-            >
-              <Calculator className="h-4 w-4 text-blue-300" />
-              Tax & LTCG
-            </button>
-
-
-            <button
-              onClick={() => setShowHealthModal(true)}
-              className="bg-teal-700/80 hover:bg-teal-600 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-teal-500/30"
-              title="Inspect Portfolio Health, Risk & Market-Cap Concentration"
-            >
-              <ShieldCheck className="h-4 w-4 text-emerald-300" />
-              Health: {healthScore}/100
-            </button>
-            <button
-              onClick={handleSyncDownloadedReport}
-              disabled={savingFund}
-              className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 shadow-sm transition-all"
-              title="Auto-heal and sync latest Oct 26 Groww Statement (₹1,15,300 • Returns: -₹964)"
-            >
-              <Sparkles className="h-4 w-4" />
-              {savingFund ? 'Syncing...' : '⚡ Sync Oct 26 Statement (-₹964 Returns)'}
-            </button>
-            <button
-              onClick={handleRefreshLiveNavs}
-              disabled={refreshingNav}
-              className="bg-white/10 hover:bg-white/20 text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 backdrop-blur-sm transition-all disabled:opacity-50"
-              title="Fetch latest daily NAV from AMFI"
-            >
-              <RefreshCw className={`h-4 w-4 text-teal-300 ${refreshingNav ? 'animate-spin' : ''}`} />
-              {refreshingNav ? 'Refreshing NAVs...' : 'Refresh Live NAVs'}
-            </button>
-            <button
-              onClick={() => setShowImportModal(true)}
-              className="bg-white/10 hover:bg-white/20 text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 backdrop-blur-sm transition-all"
-            >
-              <Upload className="h-4 w-4" /> Upload Excel
-            </button>
-            <button
+              type="button"
               onClick={() => {
                 resetForm()
                 setEditTarget(null)
                 setShowAddModal(true)
               }}
-              className="bg-white hover:bg-teal-50 text-emerald-950 font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 shadow-sm transition-all"
+              className="btn-primary text-xs inline-flex items-center gap-1.5"
             >
-              <Plus className="h-4 w-4" /> Add Fund
+              <Plus className="h-4 w-4" />
+              <span>Add Fund</span>
             </button>
           </div>
         </div>
@@ -915,7 +833,7 @@ export default function MutualFunds({ isEmbedded = false }) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         {/* Fund Allocation Pie Chart */}
         <div className="card">
-          <h3 className="font-semibold text-gray-900 text-sm mb-4">Mutual Fund Portfolio Allocation</h3>
+          <h3 className="font-semibold text-gray-900 dark:text-white text-sm mb-4">Mutual Fund Portfolio Allocation</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -932,7 +850,7 @@ export default function MutualFunds({ isEmbedded = false }) {
                     <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(val) => [formatCurrency(val), 'Current Value']} />
+                <Tooltip content={<ChartTooltip />} />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
               </PieChart>
             </ResponsiveContainer>
@@ -941,14 +859,14 @@ export default function MutualFunds({ isEmbedded = false }) {
 
         {/* Invested vs Market Value Comparison */}
         <div className="card">
-          <h3 className="font-semibold text-gray-900 text-sm mb-4">Invested vs Current Market Value (by Fund)</h3>
+          <h3 className="font-semibold text-gray-900 dark:text-white text-sm mb-4">Invested vs Current Market Value (by Fund)</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={comparisonBarData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" strokeOpacity={0.2} />
                 <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}K`} tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip formatter={(val) => [formatCurrency(val)]} />
+                <Tooltip content={<ChartTooltip />} />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
                 <Bar dataKey="Invested" fill="#94a3b8" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="Current" fill="#10b981" radius={[4, 4, 0, 0]} />
@@ -962,27 +880,28 @@ export default function MutualFunds({ isEmbedded = false }) {
       <div className="card">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div>
-            <h3 className="font-semibold text-gray-900 text-sm">Mutual Fund Portfolio Holdings</h3>
-            <p className="text-xs text-gray-400">Total {displayFunds.length} active records ({viewMode === 'grouped' ? 'Grouped by Scheme' : 'Showing Individual Folios'})</p>
+            <h3 className="font-semibold text-gray-900 dark:text-white text-sm">Mutual Fund Portfolio Holdings</h3>
+            <p className="text-xs text-gray-600 dark:text-slate-400">Total {displayFunds.length} active records ({viewMode === 'grouped' ? 'Grouped by Scheme' : 'Showing Individual Folios'})</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="h-3.5 w-3.5 text-gray-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                aria-label="Search scheme or folio"
                 value={tableSearch}
                 onChange={(e) => setTableSearch(e.target.value)}
                 placeholder="Search scheme or folio..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-emerald-500 w-44 sm:w-52"
+                className="pl-8 pr-3 py-1.5 text-xs bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-emerald-500 w-44 sm:w-52"
               />
             </div>
             {/* Toggle view mode */}
-            <div className="flex items-center gap-1.5 p-1 bg-gray-100 rounded-xl text-xs">
+            <div className="flex items-center gap-1.5 p-1 bg-gray-100 dark:bg-slate-800 rounded-xl text-xs">
               <button
                 onClick={() => setViewMode('all')}
                 className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  viewMode === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                  viewMode === 'all' ? 'bg-white dark:bg-slate-900 text-gray-900 dark:text-white shadow-sm' : 'text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white'
                 }`}
               >
                 All Folios ({rawFunds.length})
@@ -990,7 +909,7 @@ export default function MutualFunds({ isEmbedded = false }) {
               <button
                 onClick={() => setViewMode('grouped')}
                 className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                  viewMode === 'grouped' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                  viewMode === 'grouped' ? 'bg-white dark:bg-slate-900 text-gray-900 dark:text-white shadow-sm' : 'text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white'
                 }`}
               >
                 Grouped Schemes ({Object.keys(rawFunds.reduce((acc, f) => { acc[f.scheme_name.trim()] = true; return acc }, {})).length})
@@ -1000,19 +919,19 @@ export default function MutualFunds({ isEmbedded = false }) {
         </div>
 
         {/* AMFI Market Intelligence & 52-Week High Momentum Alert Bar */}
-        <div className="p-3 bg-gradient-to-r from-slate-50 via-emerald-50/40 to-indigo-50/40 border border-emerald-100/80 rounded-2xl mb-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+        <div className="p-3 bg-gradient-to-r from-slate-50 via-emerald-50/40 to-indigo-50/40 dark:from-slate-800/80 dark:via-emerald-950/20 dark:to-indigo-950/20 border border-emerald-100/80 dark:border-slate-700 rounded-2xl mb-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-sm">
               <Flame className="h-4 w-4 text-amber-300 animate-pulse" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-gray-900">AMFI Momentum Intelligence</span>
+                <span className="text-xs font-bold text-gray-900 dark:text-white">AMFI Momentum Intelligence</span>
                 <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full">
                   Live AMFI Feeds
                 </span>
               </div>
-              <p className="text-[11px] text-gray-500 mt-0.5">
+              <p className="text-[11px] text-gray-600 dark:text-slate-400 mt-0.5">
                 Track funds trading near all-time peak NAVs versus accumulation dip opportunities.
               </p>
             </div>
@@ -1024,7 +943,7 @@ export default function MutualFunds({ isEmbedded = false }) {
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
                 marketAlertFilter === 'all'
                   ? 'bg-gray-900 text-white shadow-sm'
-                  : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
+                  : 'bg-white text-gray-700 hover:bg-gray-100 border border-gray-200'
               }`}
             >
               All Funds ({rawFunds.length})
@@ -1033,12 +952,12 @@ export default function MutualFunds({ isEmbedded = false }) {
               onClick={() => setMarketAlertFilter('highs')}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 ${
                 marketAlertFilter === 'highs'
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-emerald-700 text-white shadow-sm'
                   : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
               }`}
               title="Funds within 2.2% of their 52-week highest NAV"
             >
-              <Flame className="h-3 w-3 text-amber-400" />
+              <Flame className="h-3 w-3 text-amber-500" />
               Near 52W High ({nearHighCount})
             </button>
             <button
@@ -1063,7 +982,98 @@ export default function MutualFunds({ isEmbedded = false }) {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {loading && rawFunds.length === 0 ? (
+          <SkeletonTable rows={6} />
+        ) : rawFunds.length === 0 ? (
+          <EmptyState
+            title="No mutual fund holdings yet"
+            description="Import your Groww CSV/Excel statement or add a mutual fund manually to track live AMFI NAVs and XIRR."
+            action={
+              <button
+                type="button"
+                onClick={() => setShowImportModal(true)}
+                className="btn-primary text-xs px-4 py-2 inline-flex items-center gap-1.5"
+              >
+                <Upload className="h-3.5 w-3.5" /> Import holdings
+              </button>
+            }
+          />
+        ) : (
+        <>
+        {/* Mobile-Native Card Rows */}
+        <div className="md:hidden space-y-3">
+          {filteredDisplayFunds.map((f, idx) => {
+            const invested = parseFloat(f.invested_amount || 0)
+            const current = parseFloat(f.current_value || (f.units * f.current_nav) || invested)
+            const gain = current - invested
+            const gainPct = invested > 0 ? (gain / invested) * 100 : 0
+            const alertInfo = get52WeekHighInfo(f)
+            return (
+              <div key={f.id || idx} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 dark:text-white text-xs leading-snug">{f.scheme_name}</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      {f.category || 'Equity'}{f.folio_number ? ` · Folio: ${f.folio_number}` : ''}
+                    </p>
+                  </div>
+                  {f.id && !f.id.startsWith('groww_') && (
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        onClick={() => openEdit(f)}
+                        className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
+                        aria-label="Edit fund"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setDeleteTarget(f)}
+                        className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-slate-700 text-slate-500 hover:text-rose-600"
+                        aria-label="Delete fund"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Current Value</span>
+                    <strong className="text-slate-900 dark:text-white font-extrabold tabular-nums">{formatCurrency(current)}</strong>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Invested</span>
+                    <span className="text-slate-700 dark:text-slate-300 font-semibold tabular-nums">{formatCurrency(invested)}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                  <span className={`inline-flex items-center gap-0.5 text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
+                    gain >= 0 ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                  }`}>
+                    {gain >= 0 ? '+' : ''}{formatCurrency(gain)} ({gainPct.toFixed(1)}%)
+                  </span>
+                  <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400">
+                    {f.xirr ? `XIRR ${f.xirr}` : `${parseFloat(f.units || 0).toFixed(2)} units`}
+                  </span>
+                </div>
+
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${alertInfo.badgeColor}`}
+                >
+                  {alertInfo.status === '52W_HIGH' && <Flame className="h-2.5 w-2.5 text-emerald-600" />}
+                  {alertInfo.status === 'DIP_BUY' && <Target className="h-2.5 w-2.5 text-indigo-600" />}
+                  {alertInfo.status === 'HOLD' && <Activity className="h-2.5 w-2.5 text-amber-600" />}
+                  {alertInfo.label} · {alertInfo.pctOfHigh.toFixed(0)}% of 52W High
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="border-b border-gray-100 text-xs font-semibold uppercase text-gray-500">
               <tr>
@@ -1165,6 +1175,8 @@ export default function MutualFunds({ isEmbedded = false }) {
             </tbody>
           </table>
         </div>
+        </>
+        )}
       </div>
 
       {/* Add / Edit Fund Modal */}
@@ -1393,42 +1405,50 @@ export default function MutualFunds({ isEmbedded = false }) {
         onConfirm={handleDeleteFund}
         onCancel={() => setDeleteTarget(null)}
       />
-      {/* Portfolio Health & Risk Analysis Modal */}
-      <PortfolioHealthModal
-        isOpen={showHealthModal}
-        onClose={() => setShowHealthModal(false)}
-        funds={rawFunds}
-      />
-      {/* Capital Gains & Tax Estimator Modal */}
-      <CapitalGainsModal
-        isOpen={showTaxModal}
-        onClose={() => setShowTaxModal(false)}
-        funds={rawFunds}
-      />
-      {/* SIP Step-Up & XIRR Compounding Calculator */}
-      <XirrStepUpModal
-        isOpen={showStepUpModal}
-        onClose={() => setShowStepUpModal(false)}
-        currentMonthlySip={25000}
-      />
-      {/* Mutual Fund Side-by-Side Comparison Modal */}
-      <MutualFundCompareModal
-        isOpen={showCompareModal}
-        onClose={() => setShowCompareModal(false)}
-        funds={rawFunds}
-      />
-      {/* Portfolio Rebalancing & Asset Drift Modal */}
-      <PortfolioRebalanceModal
-        isOpen={showRebalanceModal}
-        onClose={() => setShowRebalanceModal(false)}
-        funds={rawFunds}
-      />
-      {/* Portfolio Scheme Overlap Detector Modal */}
-      <SchemeOverlapModal
-        isOpen={showOverlapModal}
-        onClose={() => setShowOverlapModal(false)}
-        funds={rawFunds}
-      />
+      <Suspense fallback={null}>
+        {showHealthModal && (
+          <PortfolioHealthModal
+            isOpen={showHealthModal}
+            onClose={() => setShowHealthModal(false)}
+            funds={rawFunds}
+          />
+        )}
+        {showTaxModal && (
+          <CapitalGainsModal
+            isOpen={showTaxModal}
+            onClose={() => setShowTaxModal(false)}
+            funds={rawFunds}
+          />
+        )}
+        {showStepUpModal && (
+          <XirrStepUpModal
+            isOpen={showStepUpModal}
+            onClose={() => setShowStepUpModal(false)}
+            currentMonthlySip={25000}
+          />
+        )}
+        {showCompareModal && (
+          <MutualFundCompareModal
+            isOpen={showCompareModal}
+            onClose={() => setShowCompareModal(false)}
+            funds={rawFunds}
+          />
+        )}
+        {showRebalanceModal && (
+          <PortfolioRebalanceModal
+            isOpen={showRebalanceModal}
+            onClose={() => setShowRebalanceModal(false)}
+            funds={rawFunds}
+          />
+        )}
+        {showOverlapModal && (
+          <SchemeOverlapModal
+            isOpen={showOverlapModal}
+            onClose={() => setShowOverlapModal(false)}
+            funds={rawFunds}
+          />
+        )}
+      </Suspense>
     </Layout>
   )
 }

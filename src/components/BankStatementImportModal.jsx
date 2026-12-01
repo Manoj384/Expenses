@@ -17,6 +17,7 @@ import {
   Building2,
 } from 'lucide-react'
 
+import { logger } from '../utils/logger.js'
 const MAX_IMPORT_FILE_SIZE_BYTES = 10 * 1024 * 1024
 const MAX_PDF_PAGES = 100
 const MAX_PARSED_TRANSACTIONS = 2_000
@@ -96,7 +97,7 @@ export default function BankStatementImportModal({ isOpen, onClose, onTransactio
             )
           }
         } catch (err) {
-          console.warn('[BankImport] Could not fetch transactions for deduplication:', err)
+          logger.warn('[BankImport] Could not fetch transactions for deduplication:', err)
         }
       }
 

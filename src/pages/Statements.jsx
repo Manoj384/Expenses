@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
+import EmptyState from '../components/EmptyState'
+import { SkeletonTable } from '../components/SkeletonLoader'
 import {
   FileSpreadsheet,
   UploadCloud,
@@ -635,9 +637,11 @@ export default function Statements({ isEmbedded = false }) {
 
               {statementData.length > 0 && (
                 <button
+                  type="button"
                   onClick={handleClearAll}
-                  className="p-2 rounded-xl text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors"
+                  className="p-2 rounded-xl text-gray-600 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors"
                   title="Clear all extracted records"
+                  aria-label="Clear all extracted records"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -660,14 +664,20 @@ export default function Statements({ isEmbedded = false }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-slate-800 font-medium">
-                {filteredData.length === 0 ? (
+                {isLoadingData && filteredData.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-gray-400 dark:text-slate-500">
-                      <div className="flex flex-col items-center justify-center space-y-2">
-                        <FileSpreadsheet className="h-8 w-8 text-gray-300 dark:text-slate-600" />
-                        <p className="text-sm font-semibold">No transactions extracted yet</p>
-                        <p className="text-xs">Upload a statement image or PDF above to view extracted items.</p>
-                      </div>
+                    <td colSpan={7} className="p-4">
+                      <SkeletonTable rows={5} />
+                    </td>
+                  </tr>
+                ) : filteredData.length === 0 ? (
+                  <tr>
+                    <td colSpan={7}>
+                      <EmptyState
+                        icon={FileSpreadsheet}
+                        title="No transactions extracted yet"
+                        description="Upload a statement image or PDF above to view extracted items."
+                      />
                     </td>
                   </tr>
                 ) : (

@@ -6,6 +6,29 @@
  * (transfers, SIP debits, debt EMI repayments) away from daily operating expenses.
  */
 
+function classifyTransactionWithMap(tx, catMap) {
+  if (!tx) return 'UNKNOWN'
+  const type = String(tx.type || 'expense').toLowerCase()
+  if (type === 'income') return 'OPERATING_INCOME'
+
+  const cat = catMap.get(tx.category_id)
+  const note = String(tx.note || '').toLowerCase()
+
+  const isExplicitTransfer = type === 'transfer' || type === 'investment' || type === 'savings'
+  const isCategoryCapitalMovement = Boolean(cat && (cat.type === 'debt' || cat.type === 'sip'))
+  // Respect any explicit non-capital category (e.g. 'expense', 'income', or custom) even if the note mentions legacy SIP/debt/transfer wording
+  const hasNonCapitalCategory = Boolean(cat && cat.type !== 'debt' && cat.type !== 'sip')
+  const isNoteHeuristicTransfer =
+    !hasNonCapitalCategory &&
+    (note.includes('debt repayment') ||
+      note.includes('sip auto debit') ||
+      note.includes('transfer to savings'))
+
+  return isExplicitTransfer || isCategoryCapitalMovement || isNoteHeuristicTransfer
+    ? 'CAPITAL_TRANSFER'
+    : 'OPERATING_EXPENSE'
+}
+
 /**
  * Calculates operating summary separating operational living expenses
  * from capital transfers and investment/debt movements.
@@ -20,8 +43,6 @@
 export function calculateOperatingSummary({
   transactions = [],
   categories = [],
-  sips = [],
-  debts = []
 } = {}) {
   const catMap = new Map((categories || []).map((c) => [c.id, c]))
 
@@ -35,24 +56,16 @@ export function calculateOperatingSummary({
     const amount = Number(tx.amount || 0)
     if (isNaN(amount) || amount <= 0) continue
 
-    const cat = catMap.get(tx.category_id)
-    const type = String(tx.type || 'expense').toLowerCase()
-    const note = String(tx.note || '').toLowerCase()
-
-    if (type === 'income') {
+    const flowType = classifyTransactionWithMap(tx, catMap)
+    if (flowType === 'OPERATING_INCOME') {
       totalIncome += amount
       continue
     }
 
-    // Determine if this transaction is a capital transfer / balance sheet movement
-    const isExplicitTransfer = type === 'transfer' || type === 'investment' || type === 'savings'
-    const isCategoryCapitalMovement = cat && (cat.type === 'debt' || cat.type === 'sip')
-    const isNoteHeuristicTransfer =
-      note.includes('debt repayment') ||
-      note.includes('sip auto debit') ||
-      note.includes('transfer to savings')
-
-    if (isExplicitTransfer || isCategoryCapitalMovement || isNoteHeuristicTransfer) {
+    if (flowType === 'CAPITAL_TRANSFER') {
+      const cat = catMap.get(tx.category_id)
+      const type = String(tx.type || 'expense').toLowerCase()
+      const note = String(tx.note || '').toLowerCase()
       capitalTransfers += amount
 
       const isSip =
@@ -124,17 +137,6 @@ export function calculateTrueNetWorth({
  * Classifies a single transaction's ledger flow type
  */
 export function classifyTransactionType(tx, categories = []) {
-  if (!tx) return 'UNKNOWN'
-  const type = String(tx.type || '').toLowerCase()
-  if (type === 'income') return 'OPERATING_INCOME'
-
   const catMap = new Map((categories || []).map((c) => [c.id, c]))
-  const cat = catMap.get(tx.category_id)
-  const isTransfer =
-    type === 'transfer' ||
-    type === 'investment' ||
-    type === 'savings' ||
-    (cat && (cat.type === 'debt' || cat.type === 'sip'))
-
-  return isTransfer ? 'CAPITAL_TRANSFER' : 'OPERATING_EXPENSE'
+  return classifyTransactionWithMap(tx, catMap)
 }

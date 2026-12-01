@@ -1,14 +1,16 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import Modal from './Modal'
-import CashflowForecastModal from './CashflowForecastModal'
-import IncomeTaxPlannerModal from './IncomeTaxPlannerModal'
-import FireSimulatorModal from './FireSimulatorModal'
-import FinancialHealthScoreModal from './FinancialHealthScoreModal'
-import CashFlowCalendarModal from './CashFlowCalendarModal'
-import SpendingStreakModal from './SpendingStreakModal'
-import TaxHarvestingModal from './TaxHarvestingModal'
-import ItemizedBillSplitterModal from './ItemizedBillSplitterModal'
-import SubscriptionGhostHunterModal from './SubscriptionGhostHunterModal'
+import LoadingSpinner from './LoadingSpinner'
+
+const CashflowForecastModal = lazy(() => import('./CashflowForecastModal'))
+const IncomeTaxPlannerModal = lazy(() => import('./IncomeTaxPlannerModal'))
+const FireSimulatorModal = lazy(() => import('./FireSimulatorModal'))
+const FinancialHealthScoreModal = lazy(() => import('./FinancialHealthScoreModal'))
+const CashFlowCalendarModal = lazy(() => import('./CashFlowCalendarModal'))
+const SpendingStreakModal = lazy(() => import('./SpendingStreakModal'))
+const TaxHarvestingModal = lazy(() => import('./TaxHarvestingModal'))
+const ItemizedBillSplitterModal = lazy(() => import('./ItemizedBillSplitterModal'))
+const SubscriptionGhostHunterModal = lazy(() => import('./SubscriptionGhostHunterModal'))
 import {
   CalendarDays,
   Calculator,
@@ -74,6 +76,7 @@ export default function FinancialToolkitModal({
 
         {/* Tab Content Panels */}
         <div className="pt-1">
+          <Suspense fallback={<LoadingSpinner text="Loading calculator..." />}>
           {activeTab === 'forecast' && (
             <div className="space-y-3">
               <CashflowForecastModal isOpen={true} onClose={onClose} isEmbedded={true} />
@@ -127,6 +130,7 @@ export default function FinancialToolkitModal({
               <SpendingStreakModal isOpen={true} onClose={onClose} isEmbedded={true} />
             </div>
           )}
+          </Suspense>
         </div>
       </div>
     </Modal>

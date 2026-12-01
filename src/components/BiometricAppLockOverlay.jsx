@@ -16,7 +16,7 @@ import {
 import { useAdmin } from '../context/AdminContext'
 
 export default function BiometricAppLockOverlay({ isLocked, onUnlock }) {
-  const { verifyPin } = useAdmin()
+  const { verifyPin, hasPin, lockoutRemainingSeconds } = useAdmin()
   const [pinInput, setPinInput] = useState('')
   const [error, setError] = useState('')
   const [isVerifying, setIsVerifying] = useState(false)
@@ -52,14 +52,20 @@ export default function BiometricAppLockOverlay({ isLocked, onUnlock }) {
     }
   }, [isLocked, handleBiometricUnlock])
 
-  const handlePinUnlock = (e) => {
+  const handlePinUnlock = async (e) => {
     e.preventDefault()
     setError('')
-    if (verifyPin ? verifyPin(pinInput) : pinInput === '1234') {
-      setPinInput('')
-      onUnlock()
-    } else {
-      setError('Incorrect security PIN. Default PIN is 1234.')
+    setIsVerifying(true)
+    try {
+      const res = await verifyPin(pinInput)
+      if (res?.success) {
+        setPinInput('')
+        onUnlock()
+      } else {
+        setError(res?.error || 'Incorrect security PIN.')
+      }
+    } finally {
+      setIsVerifying(false)
     }
   }
 
@@ -105,7 +111,7 @@ export default function BiometricAppLockOverlay({ isLocked, onUnlock }) {
               onClick={() => setShowPinInput(true)}
               className="text-xs text-slate-400 hover:text-white transition-colors"
             >
-              Unlock with 4-Digit Security PIN
+              Unlock with Security PIN
             </button>
           </div>
         )}
@@ -113,20 +119,36 @@ export default function BiometricAppLockOverlay({ isLocked, onUnlock }) {
         {/* PIN Input form */}
         {(showPinInput || !isBiometricsEnabled()) && (
           <form onSubmit={handlePinUnlock} className="space-y-3">
+            {!hasPin && (
+              <p className="text-xs text-amber-300">
+                No PIN configured yet. Configure a 6–8 digit PIN in Settings → Security & Locks.
+              </p>
+            )}
             <input
               type="password"
-              maxLength={6}
-              placeholder="Enter 4-Digit PIN (1234)"
+              maxLength={8}
+              placeholder="Enter Security PIN"
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
-              className="w-full text-center tracking-widest text-lg font-mono py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white focus:outline-hidden focus:border-indigo-500"
+              disabled={lockoutRemainingSeconds > 0 || !hasPin}
+              className="w-full text-center tracking-widest text-lg font-mono py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white focus:outline-hidden focus:border-indigo-500 disabled:opacity-50"
               autoFocus
             />
+            {lockoutRemainingSeconds > 0 && (
+              <p className="text-xs text-rose-400 font-medium" role="status">
+                Too many failed attempts. Locked for {lockoutRemainingSeconds}s.
+              </p>
+            )}
             <button
               type="submit"
-              className="btn-primary w-full py-2.5 text-xs font-bold"
+              disabled={isVerifying || lockoutRemainingSeconds > 0 || !hasPin}
+              className="btn-primary w-full py-2.5 text-xs font-bold disabled:opacity-50"
             >
-              Unlock Application
+              {lockoutRemainingSeconds > 0
+                ? `Locked (${lockoutRemainingSeconds}s)`
+                : isVerifying
+                ? 'Verifying...'
+                : 'Unlock Application'}
             </button>
 
             {isBiometricsEnabled() && (

@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import Modal from './Modal'
-import AutoPilotDigestModal from './AutoPilotDigestModal'
-import AiVoiceChatbotModal from './AiVoiceChatbotModal'
-import CreditCardSmartPayerModal from './CreditCardSmartPayerModal'
-import AiAnomalySentinelModal from './AiAnomalySentinelModal'
-import TelegramWhatsAppBotModal from './TelegramWhatsAppBotModal'
-import AiMaintenanceWidget from './AiMaintenanceWidget'
-import FinancialAdvisorsModal from './FinancialAdvisorsModal'
-import QuickIngestModal from './QuickIngestModal'
+import LoadingSpinner from './LoadingSpinner'
+
+const AutoPilotDigestModal = lazy(() => import('./AutoPilotDigestModal'))
+const AiVoiceChatbotModal = lazy(() => import('./AiVoiceChatbotModal'))
+const CreditCardSmartPayerModal = lazy(() => import('./CreditCardSmartPayerModal'))
+const AiAnomalySentinelModal = lazy(() => import('./AiAnomalySentinelModal'))
+const TelegramWhatsAppBotModal = lazy(() => import('./TelegramWhatsAppBotModal'))
+const AiMaintenanceWidget = lazy(() => import('./AiMaintenanceWidget'))
+const FinancialAdvisorsModal = lazy(() => import('./FinancialAdvisorsModal'))
+const QuickIngestModal = lazy(() => import('./QuickIngestModal'))
 import {
   Sparkles,
   SunMedium,
@@ -74,6 +76,7 @@ export default function AiFinancialCopilotModal({
 
         {/* Tab Content Panels */}
         <div className="pt-1">
+          <Suspense fallback={<LoadingSpinner text="Loading AI tool..." />}>
           {activeTab === 'digest' && (
             <div className="space-y-3">
               <AutoPilotContent onClose={onClose} />
@@ -124,6 +127,7 @@ export default function AiFinancialCopilotModal({
               <AiMaintenanceWidget />
             </div>
           )}
+          </Suspense>
         </div>
       </div>
     </Modal>

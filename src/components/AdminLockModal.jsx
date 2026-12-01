@@ -10,10 +10,11 @@ import {
 } from '../utils/webAuthn'
 
 export default function AdminLockModal({ isOpen, onClose }) {
-  const { isAdmin, enterAdmin, exitAdmin, changePin, hasPin } = useAdmin()
+  const { isAdmin, enterAdmin, exitAdmin, changePin, hasPin, lockoutRemainingSeconds } = useAdmin()
   const [pinInput, setPinInput] = useState('')
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const [showChangePin, setShowChangePin] = useState(false)
   const [pinChangeForm, setPinChangeForm] = useState({ oldPin: '', newPin: '', confirmPin: '' })
   const [bioEnabled, setBioEnabled] = useState(isBiometricsEnabled())
@@ -45,26 +46,31 @@ export default function AdminLockModal({ isOpen, onClose }) {
     }
   }
 
-  const handleUnlock = (e) => {
+  const handleUnlock = async (e) => {
     e.preventDefault()
     setError('')
-    if (!hasPin) {
-      const setup = changePin('', pinInput)
-      if (!setup.success) {
-        setError(setup.error)
-        return
+    setSubmitting(true)
+    try {
+      if (!hasPin) {
+        const setup = await changePin('', pinInput)
+        if (!setup.success) {
+          setError(setup.error)
+          return
+        }
       }
-    }
-    const res = enterAdmin(pinInput)
-    if (res.success) {
-      setPinInput('')
-      setSuccess('Admin Mode activated!')
-      setTimeout(() => {
-        setSuccess('')
-        onClose()
-      }, 700)
-    } else {
-      setError(res.error)
+      const res = await enterAdmin(pinInput)
+      if (res.success) {
+        setPinInput('')
+        setSuccess('Admin Mode activated!')
+        setTimeout(() => {
+          setSuccess('')
+          onClose()
+        }, 700)
+      } else {
+        setError(res.error)
+      }
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -73,7 +79,7 @@ export default function AdminLockModal({ isOpen, onClose }) {
     onClose()
   }
 
-  const handleChangePin = (e) => {
+  const handleChangePin = async (e) => {
     e.preventDefault()
     setError('')
     setSuccess('')
@@ -81,13 +87,18 @@ export default function AdminLockModal({ isOpen, onClose }) {
       setError('New PINs do not match.')
       return
     }
-    const res = changePin(pinChangeForm.oldPin, pinChangeForm.newPin)
-    if (res.success) {
-      setSuccess('PIN changed successfully!')
-      setPinChangeForm({ oldPin: '', newPin: '', confirmPin: '' })
-      setShowChangePin(false)
-    } else {
-      setError(res.error)
+    setSubmitting(true)
+    try {
+      const res = await changePin(pinChangeForm.oldPin, pinChangeForm.newPin)
+      if (res.success) {
+        setSuccess('PIN changed successfully!')
+        setPinChangeForm({ oldPin: '', newPin: '', confirmPin: '' })
+        setShowChangePin(false)
+      } else {
+        setError(res.error)
+      }
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -180,14 +191,14 @@ export default function AdminLockModal({ isOpen, onClose }) {
                   />
                 </div>
                 <div>
-                  <label className="label text-xs">New PIN (4+ digits)</label>
+                  <label className="label text-xs">New PIN (6–8 digits)</label>
                   <input
                     type="password"
                     maxLength={8}
                     className="input-field text-sm py-1.5"
                     value={pinChangeForm.newPin}
                     onChange={(e) => setPinChangeForm((p) => ({ ...p, newPin: e.target.value }))}
-                    placeholder="Enter new PIN"
+                    placeholder="Enter 6 to 8 digit PIN"
                     required
                   />
                 </div>
@@ -204,8 +215,16 @@ export default function AdminLockModal({ isOpen, onClose }) {
                   />
                 </div>
                 <div className="flex gap-2 pt-1">
-                  <button type="submit" className="btn-primary text-xs py-1.5 px-3 flex-1">
-                    Save New PIN
+                  <button
+                    type="submit"
+                    disabled={submitting || lockoutRemainingSeconds > 0}
+                    className="btn-primary text-xs py-1.5 px-3 flex-1 disabled:opacity-50"
+                  >
+                    {lockoutRemainingSeconds > 0
+                      ? `Locked (${lockoutRemainingSeconds}s)`
+                      : submitting
+                      ? 'Saving...'
+                      : 'Save New PIN'}
                   </button>
                   <button
                     type="button"
@@ -233,17 +252,34 @@ export default function AdminLockModal({ isOpen, onClose }) {
                   autoFocus
                   maxLength={8}
                   className="input-field text-center tracking-widest text-lg font-mono"
-                  placeholder={hasPin ? '••••' : '4 to 8 digits'}
+                  placeholder={hasPin ? '••••••' : '6 to 8 digits'}
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
+                  disabled={lockoutRemainingSeconds > 0}
                   required
                 />
               </div>
+              {lockoutRemainingSeconds > 0 && (
+                <p className="text-xs text-rose-600 mt-1.5 font-medium" role="status">
+                  PIN entry locked for {lockoutRemainingSeconds}s due to failed attempts.
+                </p>
+              )}
             </div>
 
             <div className="flex gap-3 pt-2">
-              <button type="submit" className="btn-primary flex-1 flex items-center justify-center gap-2">
-                <Unlock className="h-4 w-4" /> {hasPin ? 'Unlock Local Configuration' : 'Create & Unlock'}
+              <button
+                type="submit"
+                disabled={submitting || lockoutRemainingSeconds > 0}
+                className="btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Unlock className="h-4 w-4" />
+                {lockoutRemainingSeconds > 0
+                  ? `Locked (${lockoutRemainingSeconds}s)`
+                  : submitting
+                  ? 'Verifying...'
+                  : hasPin
+                  ? 'Unlock Local Configuration'
+                  : 'Create & Unlock'}
               </button>
               <button type="button" onClick={onClose} className="btn-secondary">
                 Cancel

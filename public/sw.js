@@ -1,15 +1,15 @@
 /**
- * Service Worker for Manoj's Finance Hub & AI Copilot
+ * Service Worker for Finance Tracker — Wealth & AI Copilot
  * Provides offline caching, network-first strategy for dynamic assets,
  * and background push notification listeners for bill dues & budget alerts.
  */
 
-const CACHE_NAME = 'manoj-finance-hub-v5'
+const CACHE_NAME = 'finance-tracker-cache-v6'
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/favicon.ico'
+  '/favicon.svg',
 ]
 
 // Install Event: pre-cache static shell
@@ -37,8 +37,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return
   const url = new URL(event.request.url)
 
-  // Ignore chrome-extension or external analytics
+  // Ignore chrome-extension, external analytics, or Supabase API endpoints
   if (!url.protocol.startsWith('http')) return
+  if (url.origin !== self.location.origin) return
 
   event.respondWith(
     fetch(event.request)

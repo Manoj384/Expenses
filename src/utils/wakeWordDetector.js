@@ -5,13 +5,13 @@
  * ─────────────────────────────────────────────────────────
  * 1. Background listening ONLY runs if user explicitly turns ON
  *    Hands-Free Wake Word in settings / modal (default: OFF).
- * 2. Strict phrase matching ("Hey Manoj", "OK Manoj", "Okay Manoj").
+ * 2. Strict phrase matching ("Hey Assistant", "OK Copilot", "Hey Alexa", "Hey Jarvis", or user display name).
  * 3. 5-second debounce cooldown to prevent repeated/rapid firing.
  * 4. Biometric voice fingerprint matching (when enrolled).
  */
 
-const PROFILE_KEY   = 'manoj_voice_profile'
-const WAKE_ENABLED_KEY = 'manoj_wake_word_enabled'
+const PROFILE_KEY   = 'ft_voice_profile'
+const WAKE_ENABLED_KEY = 'ft_wake_word_enabled'
 const SIMILARITY_THRESHOLD = 0.70   // 0–1; 1 = identical voice
 const ENROLL_DURATION_MS   = 3500   // ms of audio captured during enrolment
 const LIVE_CAPTURE_MS      = 1800   // ms of audio analysed during wake check
@@ -220,17 +220,28 @@ export async function verifyVoice() {
 
 // ─── Strict Keyword helpers ──────────────────────────────────────────────────
 
-export function isWakeWordPresent(transcript) {
-  if (!transcript || typeof transcript !== 'string') return false
-  const text = transcript.toLowerCase().trim()
-  const regex = /\b(hey|ok|okay|hello|hi)\s+(manoj|alexa|jarvis)\b/i
-  return regex.test(text)
+function buildWakeWordRegex(customName = '') {
+  const safeCustom = typeof customName === 'string'
+    ? customName.trim().split(/\s+/)[0]?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : ''
+  const targets = ['assistant', 'copilot', 'finance', 'alexa', 'jarvis']
+  if (safeCustom && safeCustom.toLowerCase() !== 'there') {
+    targets.unshift(safeCustom.toLowerCase())
+  }
+  return new RegExp(`\\b(hey|ok|okay|hello|hi)\\s+(${targets.join('|')})\\b`, 'i')
 }
 
-export function extractCommandAfterWakeWord(transcript) {
+export function isWakeWordPresent(transcript, customName = '') {
+  if (!transcript || typeof transcript !== 'string') return false
+  const text = transcript.toLowerCase().trim()
+  return buildWakeWordRegex(customName).test(text)
+}
+
+export function extractCommandAfterWakeWord(transcript, customName = '') {
   if (!transcript) return ''
+  const rx = new RegExp(buildWakeWordRegex(customName).source, 'gi')
   return transcript
-    .replace(/\b(hey|ok|okay|hello|hi)\s+(manoj|alexa|jarvis)\b/gi, '')
+    .replace(rx, '')
     .trim()
 }
 

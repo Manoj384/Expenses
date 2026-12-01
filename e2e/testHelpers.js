@@ -20,6 +20,25 @@ export const MOCK_SESSION = {
 }
 
 export async function injectMockAuthSession(page) {
+  await page.route('**/rest/v1/**', async (route) => {
+    const accept = route.request().headers()['accept'] || ''
+    const isSingle = accept.includes('application/vnd.pgrst.object+json')
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'content-range': '0-0/0' },
+      body: isSingle ? 'null' : '[]',
+    })
+  })
+
+  await page.route('**/auth/v1/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ user: MOCK_USER }),
+    })
+  })
+
   await page.addInitScript((session) => {
     window.localStorage.setItem('sb-finance-auth-token', JSON.stringify(session))
     window.localStorage.setItem('ft_onboarding_complete_00000000-0000-0000-0000-000000000001', 'true')

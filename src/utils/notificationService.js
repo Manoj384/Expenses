@@ -60,7 +60,7 @@ export function checkAndDispatchSmartAlerts({ upcomingBills = [], budgets = [], 
 
   const now = new Date()
   const todayDate = now.getDate()
-  const lastAlertKey = 'manoj_last_notification_date'
+  const lastAlertKey = 'ft_last_notification_date'
   const todayStr = now.toISOString().slice(0, 10)
 
   // Avoid spamming multiple times on the same day

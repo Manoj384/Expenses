@@ -431,7 +431,7 @@ export default function CategoryManager() {
               {expanded[type] && (
                 <div className="p-2.5 divide-y divide-slate-100 dark:divide-slate-800/70 max-h-64 overflow-y-auto bg-white dark:bg-slate-900">
                   {items.length === 0 ? (
-                    <p className="text-xs text-slate-400 py-2 px-2">No categories found. Click &ldquo;Load 90+ Comprehensive Categories&rdquo; above.</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 py-2 px-2">No categories found. Click &ldquo;Load 90+ Comprehensive Categories&rdquo; above.</p>
                   ) : (
                     items.map((cat) => (
                       <div key={cat.id} className="flex items-center justify-between py-1.5 px-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded-lg transition-colors">
@@ -453,14 +453,14 @@ export default function CategoryManager() {
                             <div className="flex items-center gap-1">
                               <button
                                 onClick={() => setEditCat(cat)}
-                                className="p-1 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                                className="p-1 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                                 aria-label={`Rename ${cat.name}`}
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 onClick={() => setDeleteTarget(cat)}
-                                className="p-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                                className="p-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                                 aria-label={`Delete ${cat.name}`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />

@@ -35,7 +35,7 @@ export default function ItemizedBillSplitterModal({ isOpen = true, onClose = () 
   const [friendsList, setFriendsList] = useState(['You', 'Rahul', 'Sneha', 'Vikram'])
   const [newFriendInput, setNewFriendInput] = useState('')
   const [billTitle, setBillTitle] = useState('Dinner at Social')
-  const [upiId, setUpiId] = useState('manoj@upi')
+  const [upiId, setUpiId] = useState('yourname@upi')
   const [activeStep, setActiveStep] = useState(1) // 1: items & friends, 2: split summary
 
   const parsedBill = useMemo(() => {

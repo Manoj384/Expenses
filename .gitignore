@@ -35,3 +35,8 @@ public/pdfs/
 playwright-report/
 test-results/
 
+
+# Local personal financial JSON data (never bundle or commit)
+private-data/
+.superpowers/
+supabase/.temp/

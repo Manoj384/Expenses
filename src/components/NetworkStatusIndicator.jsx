@@ -45,12 +45,12 @@ export default function NetworkStatusIndicator() {
 
   if (updateAvailable) {
     return (
-      <div className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 bg-blue-100 text-blue-800 border border-blue-300 shadow-xs">
+      <div className="text-[11px] font-semibold px-2 sm:px-2.5 py-1 rounded-full flex items-center gap-1.5 bg-blue-100 text-blue-800 border border-blue-300 shadow-xs flex-shrink-0">
         <RefreshCw className="h-3 w-3 text-blue-600 animate-spin" />
-        <span>New version available!</span>
+        <span className="hidden sm:inline">New version available!</span>
         <button
           onClick={handleApplyUpdate}
-          className="ml-1 text-[10px] font-bold bg-blue-600 hover:bg-blue-700 text-white px-2 py-0.5 rounded-full"
+          className="text-[10px] font-bold bg-blue-600 hover:bg-blue-700 text-white px-2 py-0.5 rounded-full"
         >
           Update
         </button>
@@ -62,7 +62,7 @@ export default function NetworkStatusIndicator() {
 
   return (
     <div
-      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 transition-all ${
+      className={`text-[11px] font-semibold px-2 sm:px-2.5 py-1 rounded-full flex items-center gap-1.5 transition-all flex-shrink-0 ${
         isOnline
           ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
           : 'bg-amber-100 text-amber-800 border border-amber-300 animate-pulse'
@@ -72,12 +72,12 @@ export default function NetworkStatusIndicator() {
       {isOnline ? (
         <>
           <Wifi className="h-3 w-3 text-emerald-600" />
-          <span>Back Online</span>
+          <span className="hidden sm:inline">Back Online</span>
         </>
       ) : (
         <>
           <WifiOff className="h-3 w-3 text-amber-600" />
-          <span>Offline (Shadow Cache Active)</span>
+          <span className="hidden sm:inline">Offline (Shadow Cache Active)</span>
         </>
       )}
     </div>

@@ -7,6 +7,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  test: {
+    include: ['src/**/*.test.{js,jsx}'],
+  },
   server: {
     watch: {
       ignored: ['**/*.rar', '**/*.zip', '**/playwright-report/**', '**/test-results/**'],

@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useCallback } from 'react'
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X } from 'lucide-react'
 
+import { logger } from '../utils/logger.js'
 const ToastContext = createContext(null)
 
 export function ToastProvider({ children }) {
@@ -78,11 +79,11 @@ export function useToast() {
   if (!ctx) {
     // Fallback safe dummy functions if outside provider
     return {
-      success: (msg) => console.log('Toast:', msg),
-      error: (msg) => console.error('Toast Error:', msg),
-      info: (msg) => console.log('Toast Info:', msg),
-      warning: (msg) => console.warn('Toast Warning:', msg),
-      action: (msg) => console.log('Toast Action:', msg),
+      success: (msg) => logger.log('Toast:', msg),
+      error: (msg) => logger.error('Toast Error:', msg),
+      info: (msg) => logger.log('Toast Info:', msg),
+      warning: (msg) => logger.warn('Toast Warning:', msg),
+      action: (msg) => logger.log('Toast Action:', msg),
     }
   }
   return ctx

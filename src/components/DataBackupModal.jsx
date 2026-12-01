@@ -5,9 +5,6 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { downloadBackupFile } from '../utils/offlineStorage'
 import { encryptBackupData, decryptBackupData, reconcileTransactions } from '../utils/backupRestoreEngine'
-import pastExpenses from '../data/past_expenses.json'
-import savedGrowwData from '../data/groww_holdings.json'
-import defaultSips from '../data/default_sips.json'
 import {
   Download,
   Upload,
@@ -18,6 +15,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 
+import { logger } from '../utils/logger.js'
 const SNAPSHOT_KEY = 'ft_pre_restore_snapshot'
 
 export default function DataBackupModal({ isOpen, onClose }) {
@@ -112,9 +110,9 @@ export default function DataBackupModal({ isOpen, onClose }) {
       let categories = []
       let paymentMethods = []
       let txns = []
-      let mfs = savedGrowwData
+      let mfs = []
       let debts = []
-      let sips = defaultSips
+      let sips = []
       let goals = []
       let budgets = []
 
@@ -123,9 +121,9 @@ export default function DataBackupModal({ isOpen, onClose }) {
         categories = snapshot.categories
         paymentMethods = snapshot.payment_methods
         txns = snapshot.transactions
-        if (snapshot.mutual_funds.length > 0) mfs = snapshot.mutual_funds
+        mfs = snapshot.mutual_funds
         debts = snapshot.debts
-        if (snapshot.sips.length > 0) sips = snapshot.sips
+        sips = snapshot.sips
         goals = snapshot.goals
         budgets = snapshot.budgets
       }
@@ -138,7 +136,6 @@ export default function DataBackupModal({ isOpen, onClose }) {
           categories_count: categories.length,
           payment_methods_count: paymentMethods.length,
           transactions_count: txns.length,
-          past_expenses_count: pastExpenses.length,
           mutual_funds_count: mfs.length,
           sips_count: sips.length,
           debts_count: debts.length,
@@ -149,7 +146,6 @@ export default function DataBackupModal({ isOpen, onClose }) {
           categories,
           payment_methods: paymentMethods,
           transactions: txns,
-          past_expenses: pastExpenses,
           mutual_funds: mfs,
           sips,
           debts,
@@ -189,7 +185,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const cats = payloadData.categories.map(({ created_at, ...c }) => ({ ...c, user_id: userId }))
       for (const chunk of chunkArray(cats)) {
         const { error } = await supabase.from('categories').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Category batch error:', error)
+        if (error) logger.warn('Category batch error:', error)
       }
       stats.push(`${cats.length} categories`)
     }
@@ -198,7 +194,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const pms = payloadData.payment_methods.map(({ created_at, ...p }) => ({ ...p, user_id: userId }))
       for (const chunk of chunkArray(pms)) {
         const { error } = await supabase.from('payment_methods').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Payment method batch error:', error)
+        if (error) logger.warn('Payment method batch error:', error)
       }
       stats.push(`${pms.length} payment methods`)
     }
@@ -221,7 +217,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
 
       for (const chunk of chunkArray(txns)) {
         const { error } = await supabase.from('transactions').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Transaction batch error:', error)
+        if (error) logger.warn('Transaction batch error:', error)
       }
       stats.push(`${txns.length} transactions`)
     }
@@ -231,7 +227,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const mfs = payloadData.mutual_funds.map(({ created_at, ...m }) => ({ ...m, user_id: userId }))
       for (const chunk of chunkArray(mfs)) {
         const { error } = await supabase.from('mutual_funds').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Mutual fund batch error:', error)
+        if (error) logger.warn('Mutual fund batch error:', error)
       }
       stats.push(`${mfs.length} funds`)
     }
@@ -241,7 +237,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const sips = payloadData.sips.map(({ created_at, fund_id, ...s }) => ({ ...s, user_id: userId }))
       for (const chunk of chunkArray(sips)) {
         const { error } = await supabase.from('sips').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('SIP batch error:', error)
+        if (error) logger.warn('SIP batch error:', error)
       }
       stats.push(`${sips.length} SIPs`)
     }
@@ -251,7 +247,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const debts = payloadData.debts.map(({ created_at, ...d }) => ({ ...d, user_id: userId }))
       for (const chunk of chunkArray(debts)) {
         const { error } = await supabase.from('debts').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Debt batch error:', error)
+        if (error) logger.warn('Debt batch error:', error)
       }
       stats.push(`${debts.length} debts`)
     }
@@ -261,7 +257,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const goals = payloadData.goals.map(({ created_at, notes, description, ...g }) => ({ ...g, user_id: userId }))
       for (const chunk of chunkArray(goals)) {
         const { error } = await supabase.from('goals').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Goal batch error:', error)
+        if (error) logger.warn('Goal batch error:', error)
       }
       stats.push(`${goals.length} goals`)
     }
@@ -271,7 +267,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
       const budgets = payloadData.budgets.map(({ created_at, ...b }) => ({ ...b, user_id: userId }))
       for (const chunk of chunkArray(budgets)) {
         const { error } = await supabase.from('budgets').upsert(chunk, { onConflict: 'id' })
-        if (error) console.warn('Budget batch error:', error)
+        if (error) logger.warn('Budget batch error:', error)
       }
       stats.push(`${budgets.length} budgets`)
     }

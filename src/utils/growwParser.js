@@ -1,19 +1,18 @@
+import { logger } from './logger.js'
+import { readSpreadsheetSheets } from './spreadsheetIo.js'
 const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024
 const MAX_SPREADSHEET_ROWS = 10_000
 
 /**
- * Parse a Groww Excel (.xlsx / .xls) file with bounded input size and rows.
- * Spreadsheet parsing is retained for compatibility; only trusted broker exports
- * should be imported until the vulnerable xlsx dependency can be replaced.
+ * Parse a Groww Excel (.xlsx) or tabular file using bounded rows and read-excel-file.
  */
 export async function parseGrowwExcel(arrayBuffer) {
   if (!arrayBuffer || arrayBuffer.byteLength > MAX_SPREADSHEET_BYTES) return []
   try {
-    const XLSX = await import('xlsx')
-    const workbook = XLSX.read(arrayBuffer, { type: 'array', dense: true })
-    const sheetName = workbook.SheetNames.find(s => s.toLowerCase().includes('holding')) || workbook.SheetNames[0]
-    const worksheet = workbook.Sheets[sheetName]
-    const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: false }).slice(0, MAX_SPREADSHEET_ROWS)
+    const sheets = await readSpreadsheetSheets(arrayBuffer)
+    if (!sheets.length) return []
+    const targetSheet = sheets.find((s) => s.name.toLowerCase().includes('holding')) || sheets[0]
+    const rows = (targetSheet.rows || []).filter((r) => Array.isArray(r) && r.some((c) => c !== null && c !== undefined && c !== '')).slice(0, MAX_SPREADSHEET_ROWS)
 
     const holdings = []
     let headerFound = false
@@ -89,7 +88,7 @@ export async function parseGrowwExcel(arrayBuffer) {
 
     return holdings
   } catch (err) {
-    console.error('Failed to parse Groww Excel:', err)
+    logger.error('Failed to parse Groww Excel:', err)
     return []
   }
 }

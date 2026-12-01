@@ -1,5 +1,6 @@
 import confetti from 'canvas-confetti'
 
+import { logger } from './logger.js'
 /**
  * Triggers full-screen milestone celebration confetti
  */
@@ -23,6 +24,6 @@ export function fireMilestoneConfetti() {
       colors: ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899'],
     })
   } catch (e) {
-    console.warn('Confetti animation error:', e)
+    logger.warn('Confetti animation error:', e)
   }
 }

@@ -243,7 +243,7 @@ export default function SplitwisePrintableSummaryModal({ isOpen, onClose, group 
         </div>
 
         {/* ============================================================== */}
-        {/* PRINTABLE AREA (Mirrors c:\Users\ManojShankar\Downloads\Splitwise.pdf) */}
+        {/* PRINTABLE AREA */}
         {/* ============================================================== */}
         <div id="splitwise-printable-area" className="space-y-8 font-sans text-xs text-gray-900 bg-white dark:bg-slate-900 dark:text-gray-100">
 

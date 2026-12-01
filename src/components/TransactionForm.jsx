@@ -1,24 +1,28 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { today, currentTime } from '../utils/dateUtils'
 import { Paperclip, FileText, Image as ImageIcon, X, UploadCloud, Camera, Sparkles, Clock, AlertTriangle } from 'lucide-react'
-import ReceiptScannerModal from './ReceiptScannerModal'
+const ReceiptScannerModal = lazy(() => import('./ReceiptScannerModal'))
 import { hapticSuccess } from '../utils/haptics'
 import { guessCategory } from '../utils/statementParser'
 import { enqueueOfflineMutation } from '../utils/offlineSyncQueue'
 import { recordTransactionAudit } from '../utils/txAuditLog'
+import { MAX_FINANCE_AMOUNT, transactionSchema, validateWithSchema } from '../utils/formSchemas'
+import { buildPrivateReceiptRef, resolveReceiptUrl } from '../utils/receiptStorage'
 
 const DRAFT_STORAGE_KEY = 'ft_tx_form_draft_v1'
+const LAST_CAT_KEY = 'ft_last_quick_category_id'
+const LAST_METHOD_KEY = 'ft_last_quick_payment_method_id'
 
 const TRANSACTION_TYPES = [
   { value: 'expense', label: 'Expense' },
   { value: 'income',  label: 'Income'  },
-  { value: 'savings', label: 'Savings' },
+  { value: 'savings', label: 'Transfer / Savings' },
   { value: 'debit',   label: 'Debit'   },
 ]
 
-export default function TransactionForm({ onSuccess, onCancel, editData = null }) {
+export default function TransactionForm({ onSuccess, onCancel, editData = null, minimal = false, initialType = null }) {
   const { user } = useAuth()
   const fileInputRef = useRef(null)
   const submittingRef = useRef(false)
@@ -49,7 +53,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
   })()
 
   const effectiveInitialType = (() => {
-    if (!editData) return 'expense'
+    if (!editData) return initialType || 'expense'
     if (editData.type === 'savings') return 'savings'
     try {
       if (editData.id && localStorage.getItem(`ft_tx_type_${editData.id}`) === 'savings') return 'savings'
@@ -66,19 +70,27 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
   })()
 
   const [form, setForm] = useState(() => {
-    if (!editData) {
+    let rememberedCat = ''
+    let rememberedMethod = ''
+    try {
+      rememberedCat = localStorage.getItem(LAST_CAT_KEY) || ''
+      rememberedMethod = localStorage.getItem(LAST_METHOD_KEY) || ''
+    } catch {}
+
+    if (!editData && !minimal && !initialType) {
       try {
         const savedDraft = sessionStorage.getItem(DRAFT_STORAGE_KEY)
         if (savedDraft) {
           const parsed = JSON.parse(savedDraft)
           if (parsed && typeof parsed === 'object' && (parsed.amount || parsed.note)) {
+            const currentDay = today()
             return {
               type: parsed.type || 'expense',
               amount: parsed.amount || '',
-              category_id: parsed.category_id || '',
-              payment_method_id: parsed.payment_method_id || '',
+              category_id: parsed.category_id || rememberedCat || '',
+              payment_method_id: parsed.payment_method_id || rememberedMethod || '',
               note: parsed.note || '',
-              date: parsed.date || today(),
+              date: parsed.date && parsed.date >= currentDay ? parsed.date : currentDay,
               time: parsed.time || currentTime(),
             }
           }
@@ -88,8 +100,8 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
     return {
       type:              effectiveInitialType,
       amount:            editData?.amount            ?? '',
-      category_id:       editData?.category_id       ?? '',
-      payment_method_id: editData?.payment_method_id ?? '',
+      category_id:       editData?.category_id       ?? rememberedCat,
+      payment_method_id: editData?.payment_method_id ?? rememberedMethod,
       note:              cleanInitialNote,
       date:              editData?.date              ?? today(),
       time:              initialTime,
@@ -109,6 +121,27 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
   const [file, setFile] = useState(null)
   const [fileName, setFileName] = useState(editData?.receipt_url ? 'Attached Document' : '')
   const [previewUrl, setPreviewUrl] = useState(editData?.receipt_url ?? '')
+  const [displayPreviewUrl, setDisplayPreviewUrl] = useState(
+    editData?.receipt_url && !editData.receipt_url.startsWith('receipts://') ? editData.receipt_url : ''
+  )
+
+  useEffect(() => {
+    let active = true
+    if (!previewUrl) {
+      setDisplayPreviewUrl('')
+      return undefined
+    }
+    if (!previewUrl.startsWith('receipts://') && !previewUrl.includes('/storage/v1/object/public/receipts/')) {
+      setDisplayPreviewUrl(previewUrl)
+      return undefined
+    }
+    resolveReceiptUrl(previewUrl).then((signed) => {
+      if (active && signed) setDisplayPreviewUrl(signed)
+    })
+    return () => {
+      active = false
+    }
+  }, [previewUrl])
 
   const [showQuickCat, setShowQuickCat] = useState(false)
   const [quickCatName, setQuickCatName] = useState('')
@@ -125,7 +158,19 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
       .eq('user_id', user.id)
       .in('type', allowedTypes)
       .order('name')
-    setCategories(data || [])
+    const loaded = data || []
+    setCategories(loaded)
+    // Prevent remembered SIP/Debt categories from silently reclassifying normal expenses as capital transfers
+    if (!editData && form.type === 'expense') {
+      setForm((prev) => {
+        if (!prev.category_id) return prev
+        const chosen = loaded.find((c) => String(c.id) === String(prev.category_id))
+        if (chosen && (chosen.type === 'sip' || chosen.type === 'debt')) {
+          return { ...prev, category_id: '' }
+        }
+        return prev
+      })
+    }
     setLoadingCats(false)
   }
 
@@ -269,10 +314,13 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
   }
 
   const validate = () => {
-    if (!form.type) return 'Type is required.'
-    if (!form.amount || isNaN(form.amount) || Number(form.amount) <= 0) return 'Amount must be greater than 0.'
-    if (!form.date) return 'Date is required.'
-    return null
+    const res = validateWithSchema(transactionSchema, {
+      type: form.type,
+      amount: form.amount,
+      date: form.date,
+      note: form.note,
+    })
+    return res.valid ? null : res.firstError
   }
 
   const handleSubmit = async (e) => {
@@ -293,24 +341,46 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
       const finalTime = form.time || currentTime()
       const combinedDateTime = new Date(`${form.date}T${finalTime}:00`).toISOString()
 
-      // Scenario 2: If browser is offline during save, queue locally without losing data
-      if (typeof navigator !== 'undefined' && navigator.onLine === false && !editData?.id) {
-        const queued = await enqueueOfflineMutation({
-          type: 'insert',
-          table: 'transactions',
-          payload: {
+      const baseSnapshot = editData?.id
+        ? {
+            id: editData.id,
             user_id: user?.id,
-            type: form.type,
-            amount: Number(form.amount),
-            category_id: form.category_id || null,
-            payment_method_id: form.payment_method_id || null,
-            note: form.note.trim() || null,
-            date: form.date,
-            created_at: combinedDateTime,
-          },
+            type: editData.type,
+            amount: Number(editData.amount),
+            category_id: editData.category_id || null,
+            payment_method_id: editData.payment_method_id || null,
+            note: editData.note || null,
+            date: editData.date,
+          }
+        : null
+
+      const offlinePayload = {
+        ...(editData?.id ? { id: editData.id } : {}),
+        user_id: user?.id,
+        type: form.type,
+        amount: Number(form.amount),
+        category_id: form.category_id || null,
+        payment_method_id: form.payment_method_id || null,
+        note: form.note.trim() || null,
+        date: form.date,
+        created_at: combinedDateTime,
+      }
+
+      // Scenario 2: If browser is offline during save or edit, queue locally with baseSnapshot for 3-way merge
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const queued = await enqueueOfflineMutation({
+          type: editData?.id ? 'update' : 'insert',
+          table: 'transactions',
+          payload: offlinePayload,
+          baseSnapshot,
         })
         if (queued) {
-          try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
+          try {
+        if (form.category_id) localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+        if (form.payment_method_id) localStorage.setItem(LAST_METHOD_KEY, String(form.payment_method_id))
+      } catch {}
+
+      try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
           window.dispatchEvent(new CustomEvent('transaction-updated'))
           hapticSuccess()
           onSuccess()
@@ -353,8 +423,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
             .upload(filePath, file)
 
           if (!uploadErr && uploadData) {
-            const { data: pubData } = supabase.storage.from('receipts').getPublicUrl(filePath)
-            if (pubData?.publicUrl) finalReceiptUrl = pubData.publicUrl
+            finalReceiptUrl = buildPrivateReceiptRef(uploadData.path || filePath)
           }
         } catch {
           // Fallback to data URL
@@ -462,18 +531,24 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
         })
       }
 
+      try {
+        if (form.category_id) localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+        if (form.payment_method_id) localStorage.setItem(LAST_METHOD_KEY, String(form.payment_method_id))
+      } catch {}
+
       try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
       window.dispatchEvent(new CustomEvent('transaction-updated'))
       hapticSuccess()
       onSuccess()
     } catch (err) {
       const msg = err?.message || 'Unable to save transaction. Your entered data has been preserved.'
-      // Network failure fallback queue for new transactions
-      if (!editData?.id && /failed to fetch|network|offline/i.test(msg) && user) {
+      // Network failure fallback queue for new transactions and edits
+      if (/failed to fetch|network|offline/i.test(msg) && user) {
         const queued = await enqueueOfflineMutation({
-          type: 'insert',
+          type: editData?.id ? 'update' : 'insert',
           table: 'transactions',
           payload: {
+            ...(editData?.id ? { id: editData.id } : {}),
             user_id: user.id,
             type: form.type,
             amount: Number(form.amount),
@@ -482,9 +557,26 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
             note: form.note.trim() || null,
             date: form.date,
           },
+          baseSnapshot: editData?.id
+            ? {
+                id: editData.id,
+                user_id: user.id,
+                type: editData.type,
+                amount: Number(editData.amount),
+                category_id: editData.category_id || null,
+                payment_method_id: editData.payment_method_id || null,
+                note: editData.note || null,
+                date: editData.date,
+              }
+            : null,
         })
         if (queued) {
-          try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
+          try {
+        if (form.category_id) localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+        if (form.payment_method_id) localStorage.setItem(LAST_METHOD_KEY, String(form.payment_method_id))
+      } catch {}
+
+      try { sessionStorage.removeItem(DRAFT_STORAGE_KEY) } catch {}
           window.dispatchEvent(new CustomEvent('transaction-updated'))
           onSuccess()
           return
@@ -510,15 +602,17 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
         </div>
       )}
 
-      {/* Type */}
-      <div>
-        <label className="label" htmlFor="type">Transaction Type</label>
-        <select id="type" name="type" className="input-field" value={form.type} onChange={handleChange}>
-          {TRANSACTION_TYPES.map((t) => (
-            <option key={t.value} value={t.value}>{t.label}</option>
-          ))}
-        </select>
-      </div>
+      {/* Type (hidden in minimal mobile quick-add mode) */}
+      {!minimal && (
+        <div>
+          <label className="label" htmlFor="type">Transaction Type</label>
+          <select id="type" name="type" className="input-field" value={form.type} onChange={handleChange}>
+            {TRANSACTION_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>{t.label}</option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Amount */}
       <div>
@@ -528,7 +622,9 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
           name="amount"
           type="number"
           min="0.01"
+          max={MAX_FINANCE_AMOUNT}
           step="0.01"
+          autoFocus={minimal}
           className="input-field text-lg font-bold"
           value={form.amount}
           onChange={handleChange}
@@ -594,12 +690,64 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
 
         <select id="category_id" name="category_id" className="input-field" value={form.category_id} onChange={handleChange}>
           <option value="">— Select Category (Optional) —</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}{c.type && c.type !== 'expense' && c.type !== 'income' ? ` (${c.type.toUpperCase()})` : ''}
-            </option>
-          ))}
+          {form.type === 'income' ? (
+            categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))
+          ) : (
+            <>
+              <optgroup label="Operating Expenses (Counts in Spent)">
+                {categories
+                  .filter((c) => c.type === 'expense')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+              </optgroup>
+              {categories.some((c) => c.type === 'sip') && (
+                <optgroup label="SIP / Investment (Excluded from Spent)">
+                  {categories
+                    .filter((c) => c.type === 'sip')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>{c.name} (SIP)</option>
+                    ))}
+                </optgroup>
+              )}
+              {categories.some((c) => c.type === 'debt') && (
+                <optgroup label="Debt / Loan (Excluded from Spent)">
+                  {categories
+                    .filter((c) => c.type === 'debt')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>{c.name} (DEBT)</option>
+                    ))}
+                </optgroup>
+              )}
+            </>
+          )}
         </select>
+
+        {(() => {
+          const selectedCat = categories.find((c) => String(c.id) === String(form.category_id))
+          const isCapitalTransfer =
+            form.type === 'savings' ||
+            (selectedCat && (selectedCat.type === 'sip' || selectedCat.type === 'debt'))
+          if (!isCapitalTransfer) return null
+          return (
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 border border-indigo-200/70 dark:border-indigo-800">
+              <span>
+                Counts under <strong>Transfers / Invested</strong> (not Operating Spent).
+              </span>
+              {form.type === 'savings' && (
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, type: 'expense' }))}
+                  className="font-semibold underline whitespace-nowrap"
+                >
+                  Use Expense
+                </button>
+              )}
+            </div>
+          )
+        })()}
       </div>
 
       {/* Payment Method */}
@@ -623,6 +771,9 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
         </select>
       </div>
 
+      {/* Date & Time, Note, Bill Attachment (omitted in minimal mobile mode) */}
+      {!minimal && (
+        <>
       {/* Date & Time */}
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -681,7 +832,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
                 </div>
               ) : (
                 <img
-                  src={previewUrl}
+                  src={displayPreviewUrl || previewUrl}
                   alt="Bill Preview"
                   className="h-10 w-10 object-cover rounded-lg border border-gray-200 dark:border-slate-700 flex-shrink-0"
                 />
@@ -699,8 +850,9 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
             <button
               type="button"
               onClick={handleRemoveFile}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-700 transition-colors"
+              className="p-1.5 rounded-lg text-gray-600 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-700 transition-colors"
               title="Remove file"
+              aria-label="Remove attached file"
             >
               <X className="h-4 w-4" />
             </button>
@@ -727,6 +879,8 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
           </div>
         )}
       </div>
+        </>
+      )}
 
       {duplicateWarning && (
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5 shadow-xs">
@@ -758,11 +912,15 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null }
         )}
       </div>
 
-      <ReceiptScannerModal
-        isOpen={showAiScanner}
-        onClose={() => setShowAiScanner(false)}
-        onApplyExtracted={handleApplyExtracted}
-      />
+      {showAiScanner && (
+        <Suspense fallback={null}>
+          <ReceiptScannerModal
+            isOpen={showAiScanner}
+            onClose={() => setShowAiScanner(false)}
+            onApplyExtracted={handleApplyExtracted}
+          />
+        </Suspense>
+      )}
     </form>
   )
 }

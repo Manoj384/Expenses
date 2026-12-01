@@ -11,6 +11,7 @@ export const PAGE_SIZE = 50
 
 export async function fetchTransactions({ userId, filters = {}, page = 1, pageSize = PAGE_SIZE }) {
   if (!userId) throw new Error('User ID is required to fetch transactions')
+  if (!supabase) return { data: [], totalCount: 0 }
 
   let query = supabase
     .from('transactions')

@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
+import EmptyState from '../components/EmptyState'
+import { SkeletonCard } from '../components/SkeletonLoader'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, today } from '../utils/dateUtils'
 import {
@@ -290,27 +292,28 @@ export default function BillReminders({ isEmbedded = false }) {
       )}
 
       {/* Hero Summary Card */}
-      <div className="card mb-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 border-none shadow-xl">
+      <div className="card mb-5 p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-1">
-            <span className="bg-indigo-500/20 text-indigo-300 text-xs px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5">
-              <Calendar className="h-3 w-3 text-indigo-400" />
+          <div className="space-y-1.5">
+            <span className="bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-indigo-300 text-xs px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5">
+              <Calendar className="h-3 w-3" />
               Monthly Fixed Commitments • {new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}
             </span>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              {formatCurrency(totalMonthlyCommitment)} <span className="text-sm font-normal text-indigo-200">total monthly bills</span>
-            </h2>
-            <div className="flex flex-wrap items-center gap-3 pt-2 text-xs text-indigo-200">
-              <span className="font-semibold text-emerald-300">Paid: {formatCurrency(totalPaidSoFar)}</span>
+            <p className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC] tabular-nums">
+              {formatCurrency(totalMonthlyCommitment)}{' '}
+              <span className="text-sm font-normal text-[#64748B] dark:text-[#94A3B8]">total monthly bills</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums">
+              <span className="font-semibold text-[#15803D] dark:text-emerald-400">Paid: {formatCurrency(totalPaidSoFar)}</span>
               <span>•</span>
-              <span className={totalPendingDue > 0 ? 'font-semibold text-amber-300' : 'text-indigo-200'}>
+              <span className={totalPendingDue > 0 ? 'font-semibold text-[#B45309] dark:text-amber-400' : ''}>
                 Pending: {formatCurrency(totalPendingDue)} ({pendingCount} bills)
               </span>
               {overdueCount > 0 && (
                 <>
                   <span>•</span>
-                  <span className="bg-rose-500/30 text-rose-200 font-bold px-2 py-0.5 rounded-md border border-rose-400/40">
-                    🚨 {overdueCount} Overdue!
+                  <span className="bg-red-50 dark:bg-rose-950/50 text-[#DC2626] dark:text-rose-300 font-semibold px-2 py-0.5 rounded-md border border-red-200 dark:border-rose-800">
+                    {overdueCount} Overdue
                   </span>
                 </>
               )}
@@ -319,20 +322,22 @@ export default function BillReminders({ isEmbedded = false }) {
 
           <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
             <button
+              type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('open-subscription-leak'))}
-              className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all border border-purple-400/30"
+              className="btn-secondary text-xs inline-flex items-center gap-1.5"
               title="Audit digital streaming, SaaS, and gym subscriptions"
             >
-              <Skull className="h-4 w-4 text-purple-200" />
+              <Skull className="h-3.5 w-3.5 text-[#4F46E5] dark:text-indigo-400" />
               <span>Zombie Leaks</span>
             </button>
             <button
+              type="button"
               onClick={() => {
                 setEditTarget(null)
                 setForm({ name: '', amount: '', due_day: '5', category: 'utilities', frequency: 'monthly', auto_log_transaction: true, notes: '' })
                 setShowAddModal(true)
               }}
-              className="bg-indigo-500 hover:bg-indigo-400 text-white font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-sm transition-all"
+              className="btn-primary text-xs inline-flex items-center gap-1.5"
             >
               <Plus className="h-4 w-4" /> Add Recurring Bill
             </button>
@@ -347,6 +352,39 @@ export default function BillReminders({ isEmbedded = false }) {
           <span className="text-[11px] text-gray-500 dark:text-slate-400">Click checkmark to toggle monthly payment</span>
         </div>
 
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <SkeletonCard lines={3} />
+            <SkeletonCard lines={3} />
+          </div>
+        ) : billsWithStatus.length === 0 ? (
+          <EmptyState
+            icon={Receipt}
+            title="No recurring bills added yet"
+            description="Track rent, electricity, internet, or subscriptions so you never miss a monthly due date."
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  setEditTarget(null)
+                  setForm({
+                    name: '',
+                    amount: '',
+                    due_day: '5',
+                    category: 'utilities',
+                    frequency: 'monthly',
+                    auto_log_transaction: true,
+                    notes: '',
+                  })
+                  setShowAddModal(true)
+                }}
+                className="btn-primary text-xs px-4 py-2 inline-flex items-center gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Recurring Bill
+              </button>
+            }
+          />
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {billsWithStatus.map(bill => {
             const CatIcon = BILL_CATEGORIES.find(c => c.id === bill.category)?.icon || Receipt
@@ -439,6 +477,7 @@ export default function BillReminders({ isEmbedded = false }) {
             )
           })}
         </div>
+        )}
       </div>
 
       {/* Add / Edit Bill Modal */}

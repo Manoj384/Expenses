@@ -1,3 +1,4 @@
+import { logger } from './logger.js'
 /**
  * Web Audio API Clock & Alarm Chime Synthesizer
  * Generates an audible alarm sound without external MP3 dependencies.
@@ -47,7 +48,7 @@ export function playChimeNote(freq = 587.33, duration = 0.25, timeOffset = 0) {
     osc.start(ctx.currentTime + timeOffset)
     osc.stop(ctx.currentTime + timeOffset + duration)
   } catch (err) {
-    console.warn('Audio chime play error:', err)
+    logger.warn('Audio chime play error:', err)
   }
 }
 

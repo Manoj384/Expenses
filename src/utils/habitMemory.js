@@ -2,7 +2,7 @@
  * AI Habit Extractor & Behavioral Pattern Memory Engine
  * 
  * Analyzes historical transactions, debt clearances, and SIP behaviors
- * to build an evolving "Manoj Financial Persona".
+ * to build an evolving personal financial persona.
  * 
  * Injected dynamically into Gemini LLM System Instructions so AI
  * acts as a truly personalized wealth copilot that understands your exact habits.
@@ -255,7 +255,7 @@ export function buildHabitContextPrompt() {
     .join(', ')
 
   return `
-🧠 MANOJ'S LEARNED HABITS & OPERATIONAL RULES (Auto-learned from daily usage):
+🧠 USER LEARNED HABITS & OPERATIONAL RULES (Auto-learned from daily usage):
 1. Preferred Payment Channels: ${channelLines || 'Google Pay (GPay), OneCard'}
 2. Peak Activity Rhythm: Most transactions logged during ${profile.peakTimePeriod || 'evening'} hours.
 3. Investment & Wealth Rule: Mutual Fund SIPs, Groww investments, and Top-Ups are strictly classified as "savings" (NOT regular expenses) to preserve pure budget accuracy.

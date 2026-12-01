@@ -15,11 +15,12 @@ function readEnvVar(key) {
 const supabaseUrl = readEnvVar('VITE_SUPABASE_URL')
 const supabaseAnonKey = readEnvVar('VITE_SUPABASE_ANON_KEY')
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey)
+export const missingSupabaseEnvVars = [
+  !supabaseUrl ? 'VITE_SUPABASE_URL' : null,
+  !supabaseAnonKey ? 'VITE_SUPABASE_ANON_KEY' : null,
+].filter(Boolean)
 
-if (isBrowser && !isSupabaseConfigured) {
-  throw new Error('Missing Supabase environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Please check your .env file.')
-}
+export const isSupabaseConfigured = missingSupabaseEnvVars.length === 0
 
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {

@@ -1,6 +1,6 @@
 {
-  "name": "Manoj's Finance Hub & AI Copilot",
-  "short_name": "Finance AI",
+  "name": "Finance Tracker — Wealth & AI Copilot",
+  "short_name": "Finance OS",
   "description": "Autonomous AI-powered personal wealth manager, 50-day card optimizer, Splitwise & tax planner.",
   "start_url": "/",
   "display": "standalone",

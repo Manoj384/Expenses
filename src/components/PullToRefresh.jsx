@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { RefreshCw, ArrowDown } from 'lucide-react'
 import { hapticHeavy, hapticSuccess } from '../utils/haptics'
 
+import { logger } from '../utils/logger.js'
 export default function PullToRefresh({ children, onRefresh, pullThreshold = 70, disabled = false }) {
   const [pullDistance, setPullDistance] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -55,7 +56,7 @@ export default function PullToRefresh({ children, onRefresh, pullThreshold = 70,
         await onRefresh()
         hapticSuccess()
       } catch (err) {
-        console.warn('[PullToRefresh] onRefresh failed:', err)
+        logger.warn('[PullToRefresh] onRefresh failed:', err)
       } finally {
         setIsRefreshing(false)
         setPullDistance(0)

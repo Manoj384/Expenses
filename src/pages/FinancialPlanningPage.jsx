@@ -132,38 +132,42 @@ export default function FinancialPlanningPage({ isEmbedded = false }) {
     <Layout title="Financial Planning & Toolkit Suite" isEmbedded={isEmbedded}>
       <div className="space-y-6">
         {/* Top Header & Tab Selector Bar */}
-        <div className="card p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-none shadow-xl">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+        <div className="card p-5 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="bg-emerald-500/20 text-emerald-300 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] uppercase tracking-wider inline-flex items-center gap-1 border border-emerald-400/30">
-                  <Sparkles className="h-3 w-3 text-emerald-300" />
-                  Financial Planning Suite
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <span className="bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-indigo-300 font-semibold px-2.5 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1 border border-indigo-200 dark:border-indigo-800">
+                  <Sparkles className="h-3 w-3" />
+                  Simulators &amp; Scenarios
                 </span>
-                <span className="bg-blue-500/20 text-blue-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                  All Simulators Unlocked
+                <span className="bg-amber-50 dark:bg-amber-950/40 text-[#B45309] dark:text-amber-300 text-[11px] font-medium px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
+                  Projection / Simulated Outputs
                 </span>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-white">Financial Toolkit & Simulators</h2>
-              <p className="text-xs text-emerald-200/90 mt-0.5">
+              <h3 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                Forecasting, Tax &amp; FIRE Toolkit
+              </h3>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
                 {currentTabObj.description}
               </p>
             </div>
           </div>
 
           {/* Tab Navigation Buttons */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2 border-t border-white/10">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-3 border-t border-[#E2E8F0] dark:border-[#334155]">
             {tabs.map((tab) => {
               const Icon = tab.icon
               const isActive = activeTab === tab.id
               return (
                 <button
                   key={tab.id}
+                  type="button"
+                  aria-pressed={isActive}
                   onClick={() => handleTabChange(tab.id)}
-                  className={`flex items-center gap-2 px-2.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
+                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors text-left ${
                     isActive
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/30 scale-[1.02]'
-                      : 'bg-white/10 hover:bg-white/15 text-slate-200 hover:text-white'
+                      ? 'bg-[#4F46E5] text-white shadow-2xs'
+                      : 'bg-[#F8FAFC] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-[#F8FAFC]'
                   }`}
                 >
                   <Icon className={`h-4 w-4 flex-shrink-0 ${isActive ? 'text-white' : tab.color}`} />

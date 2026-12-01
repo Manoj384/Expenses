@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect, lazy, Suspense } from 'react'
 import {
   Pencil,
   Trash2,
@@ -11,24 +11,108 @@ import {
   Rows3,
   StretchHorizontal,
   Table,
-  LayoutGrid,
   Clock,
+  MoreVertical,
+  Eye,
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, formatTime } from '../utils/dateUtils'
 import ConfirmDialog from './ConfirmDialog'
 import EmptyState from './EmptyState'
-import ReceiptPreviewModal from './ReceiptPreviewModal'
-import TransactionDetailsModal from './TransactionDetailsModal'
+const ReceiptPreviewModal = lazy(() => import('./ReceiptPreviewModal'))
+const TransactionDetailsModal = lazy(() => import('./TransactionDetailsModal'))
 import { hapticLight, hapticMedium, hapticHeavy } from '../utils/haptics'
 
 const SWIPE_THRESHOLD = 80 // px needed to trigger delete reveal
 
 const TYPE_STYLES = {
-  income:  'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800',
-  expense: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
-  savings: 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300 dark:border-indigo-800',
-  debit:   'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800',
+  income:   'bg-emerald-50 text-[#15803D] border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800',
+  expense:  'bg-red-50 text-[#DC2626] border-red-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800',
+  savings:  'bg-indigo-50 text-[#4F46E5] border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800',
+  transfer: 'bg-indigo-50 text-[#4F46E5] border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800',
+  debit:    'bg-amber-50 text-[#B45309] border-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800',
+}
+
+function RowActionsMenu({ tx, onView, onEdit, onDelete }) {
+  const [open, setOpen] = useState(false)
+  const menuRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return undefined
+    const handleOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) setOpen(false)
+    }
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [open])
+
+  return (
+    <div className="relative inline-block text-left" ref={menuRef}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation()
+          setOpen((prev) => !prev)
+        }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Transaction actions"
+        title="Actions"
+        className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+      >
+        <MoreVertical className="h-4 w-4" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-0 mt-1 w-40 bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#334155] rounded-xl shadow-lg py-1 z-40"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              onView(tx)
+            }}
+            className="w-full px-3 py-1.5 text-left text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC] hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+          >
+            <Eye className="h-3.5 w-3.5 text-[#64748B]" /> View details
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              onEdit(tx)
+            }}
+            className="w-full px-3 py-1.5 text-left text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC] hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[#4F46E5]" /> Edit
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              onDelete(tx)
+            }}
+            className="w-full px-3 py-1.5 text-left text-xs font-medium text-[#DC2626] dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-950/30 flex items-center gap-2"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function getMethodIcon(type) {
@@ -336,8 +420,8 @@ export default function TransactionList({ transactions, onEdit, onDelete }) {
                         )}
                       </td>
                       <td className={`${isCompact ? 'py-2 px-3' : 'py-3 px-4'}`}>
-                        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium border capitalize ${TYPE_STYLES[tx.type] || 'bg-gray-100 text-gray-700'}`}>
-                          {tx.type}
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium border capitalize ${TYPE_STYLES[tx.type] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+                          {tx.type === 'savings' ? 'Transfer' : tx.type}
                         </span>
                       </td>
                       <td className={`${isCompact ? 'py-2 px-3' : 'py-3 px-4'} text-gray-800 dark:text-slate-200 font-semibold whitespace-nowrap`}>{tx.categories?.name ?? '—'}</td>
@@ -368,34 +452,22 @@ export default function TransactionList({ transactions, onEdit, onDelete }) {
                           )}
                         </div>
                       </td>
-                      <td className={`${isCompact ? 'py-2 px-3 font-semibold' : 'py-3 px-4 font-bold'} text-right whitespace-nowrap ${
+                      <td className={`${isCompact ? 'py-2 px-3 font-semibold' : 'py-3 px-4 font-bold'} text-right whitespace-nowrap tabular-nums ${
                         tx.type === 'income'
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : tx.type === 'savings'
-                          ? 'text-indigo-600 dark:text-indigo-400'
-                          : 'text-rose-600 dark:text-rose-400'
+                          ? 'text-[#15803D] dark:text-emerald-400'
+                          : tx.type === 'savings' || tx.type === 'transfer'
+                          ? 'text-[#4F46E5] dark:text-indigo-400'
+                          : 'text-[#DC2626] dark:text-rose-400'
                       }`}>
-                        {tx.type === 'income' ? '+' : tx.type === 'savings' ? '' : '-'}{formatCurrency(tx.amount)}
+                        {tx.type === 'income' ? '+' : tx.type === 'savings' || tx.type === 'transfer' ? '' : '-'}{formatCurrency(tx.amount)}
                       </td>
                       <td className={`${isCompact ? 'py-2 px-3' : 'py-3 px-4'} text-right whitespace-nowrap`}>
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={(e) => { e.stopPropagation(); onEdit(tx) }}
-                            className="p-1.5 rounded-lg hover:bg-blue-100 dark:hover:bg-slate-700 text-gray-400 hover:text-blue-600 transition-colors"
-                            aria-label="Edit transaction"
-                            title="Edit transaction"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setDeleteTarget(tx) }}
-                            className="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-slate-700 text-gray-400 hover:text-red-600 transition-colors"
-                            aria-label="Delete transaction"
-                            title="Delete transaction"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
+                        <RowActionsMenu
+                          tx={tx}
+                          onView={setSelectedTx}
+                          onEdit={onEdit}
+                          onDelete={setDeleteTarget}
+                        />
                       </td>
                     </tr>
                   )
@@ -432,23 +504,27 @@ export default function TransactionList({ transactions, onEdit, onDelete }) {
 
       {/* Full Transaction Details Modal */}
       {selectedTx && (
-        <TransactionDetailsModal
-          isOpen={!!selectedTx}
-          onClose={() => setSelectedTx(null)}
-          transaction={selectedTx}
-          onEdit={onEdit}
-          onDelete={setDeleteTarget}
-          onPreviewReceipt={setPreviewReceipt}
-        />
+        <Suspense fallback={null}>
+          <TransactionDetailsModal
+            isOpen={!!selectedTx}
+            onClose={() => setSelectedTx(null)}
+            transaction={selectedTx}
+            onEdit={onEdit}
+            onDelete={setDeleteTarget}
+            onPreviewReceipt={setPreviewReceipt}
+          />
+        </Suspense>
       )}
 
       {/* Bill / Invoice Receipt Viewer Modal */}
       {previewReceipt && (
-        <ReceiptPreviewModal
-          isOpen={!!previewReceipt}
-          onClose={() => setPreviewReceipt(null)}
-          receiptUrl={previewReceipt}
-        />
+        <Suspense fallback={null}>
+          <ReceiptPreviewModal
+            isOpen={!!previewReceipt}
+            onClose={() => setPreviewReceipt(null)}
+            receiptUrl={previewReceipt}
+          />
+        </Suspense>
       )}
 
       {/* Delete Confirm Modal */}

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 
+import { logger } from './utils/logger.js'
 // Register Service Worker for PWA
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -14,7 +15,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
           if (installingWorker) {
             installingWorker.addEventListener('statechange', () => {
               if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                console.info('[PWA] New version available; reload to update.')
+                logger.info('[PWA] New version available; reload to update.')
                 window.dispatchEvent(new CustomEvent('pwa-update-available', { detail: { registration: reg } }))
               }
             })
@@ -22,7 +23,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
         })
       })
       .catch((err) => {
-        console.warn('[PWA] Service worker registration failed:', err)
+        logger.warn('[PWA] Service worker registration failed:', err)
       })
   })
 }

@@ -1,3 +1,4 @@
+import { logger } from './logger.js'
 /**
  * AMFI Live Mutual Fund API Client (mfapi.in)
  * Official open data feed for Indian Mutual Funds with instant synchronous caching and persistence.
@@ -91,7 +92,7 @@ export function checkAndInvalidateMfCache() {
     }
 
     if (isStale) {
-      console.log('[MF Cache] Purging stale mutual funds cache, updating to statement version:', MF_STATEMENT_VERSION)
+      logger.log('[MF Cache] Purging stale mutual funds cache, updating to statement version:', MF_STATEMENT_VERSION)
       localStorage.removeItem('ft_cached_mutual_funds')
       localStorage.removeItem('ft_amfi_nav_cache')
       localStorage.setItem('ft_mf_version', MF_STATEMENT_VERSION)
@@ -241,7 +242,7 @@ export async function searchMutualFunds(query) {
     const data = await res.json()
     return Array.isArray(data) ? data : []
   } catch (err) {
-    console.warn('Mutual fund search failed:', err)
+    logger.warn('Mutual fund search failed:', err)
     return []
   }
 }
@@ -282,7 +283,7 @@ export async function getLatestNav(schemeCode) {
       return resultObj
     }
   } catch (err) {
-    console.warn(`Failed to fetch live NAV for ${code}, falling back to cache:`, err)
+    logger.warn(`Failed to fetch live NAV for ${code}, falling back to cache:`, err)
   }
 
   // Fallback to cache if network fetch failed
@@ -424,7 +425,7 @@ export async function getHistoricalNavSeries(schemeCode) {
     }
     return []
   } catch (err) {
-    console.warn(`Failed to fetch historical NAV for ${code}:`, err)
+    logger.warn(`Failed to fetch historical NAV for ${code}:`, err)
     return []
   }
 }

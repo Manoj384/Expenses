@@ -1,3 +1,6 @@
+import { logger } from './logger.js'
+import { readSpreadsheetSheets } from './spreadsheetIo.js'
+import { toLocalDateString } from './dateUtils.js'
 const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024
 const MAX_SPREADSHEET_ROWS = 10_000
 
@@ -29,11 +32,11 @@ export function guessCategory(description = '', amount = 0) {
 export async function parseBankStatementFile(arrayBuffer) {
   if (!arrayBuffer || arrayBuffer.byteLength > MAX_SPREADSHEET_BYTES) return []
   try {
-    const XLSX = await import('xlsx')
-    const workbook = XLSX.read(arrayBuffer, { type: 'array', dense: true })
-    const sheetName = workbook.SheetNames[0]
-    const worksheet = workbook.Sheets[sheetName]
-    const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: false }).slice(0, MAX_SPREADSHEET_ROWS)
+    const sheets = await readSpreadsheetSheets(arrayBuffer)
+    if (!sheets.length) return []
+    const rows = (sheets[0].rows || [])
+      .filter((r) => Array.isArray(r) && r.some((c) => c !== null && c !== undefined && c !== ''))
+      .slice(0, MAX_SPREADSHEET_ROWS)
 
     const transactions = []
     let headerIdx = -1
@@ -90,7 +93,9 @@ export async function parseBankStatementFile(arrayBuffer) {
           const dateVal = colDate >= 0 ? r[colDate] : null
           let parsedDate = new Date().toISOString().slice(0, 10)
 
-          if (typeof dateVal === 'number') {
+          if (dateVal instanceof Date && !isNaN(dateVal.getTime())) {
+            parsedDate = toLocalDateString(dateVal)
+          } else if (typeof dateVal === 'number') {
             // Excel serial date
             const jsDate = new Date((dateVal - (25567 + 2)) * 86400 * 1000)
             if (!isNaN(jsDate.getTime())) parsedDate = jsDate.toISOString().slice(0, 10)
@@ -117,7 +122,7 @@ export async function parseBankStatementFile(arrayBuffer) {
 
     return transactions
   } catch (err) {
-    console.error('Failed to parse statement file:', err)
+    logger.error('Failed to parse statement file:', err)
     return []
   }
 }

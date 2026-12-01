@@ -5,6 +5,7 @@
 
 import { supabase } from '../../../lib/supabaseClient.js'
 
+import { logger } from '../../../utils/logger.js'
 export const SHARED_TRIP_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
 /**
@@ -55,7 +56,42 @@ export function clearSharedTripCache(shareToken) {
     localStorage.removeItem(`ft_shared_trip_${shareToken}`)
     localStorage.removeItem(`ft_pending_sync_${shareToken}`)
     localStorage.removeItem(`ft_shared_member_${shareToken}`)
+    sessionStorage.removeItem(`ft_trip_pass_${shareToken}`)
   } catch {}
+}
+
+export function saveSessionTripPasscode(shareToken, passcode) {
+  if (!shareToken) return
+  try {
+    if (passcode && String(passcode).trim()) {
+      sessionStorage.setItem(`ft_trip_pass_${shareToken}`, String(passcode).trim())
+    } else {
+      sessionStorage.removeItem(`ft_trip_pass_${shareToken}`)
+    }
+  } catch {}
+}
+
+export function getSessionTripPasscode(shareToken) {
+  if (!shareToken) return ''
+  try {
+    return sessionStorage.getItem(`ft_trip_pass_${shareToken}`) || ''
+  } catch {
+    return ''
+  }
+}
+
+export async function setSharedTripPasscode(shareToken, passcode) {
+  if (!shareToken || !supabase?.functions) {
+    throw new Error('Shared trip service is unavailable.')
+  }
+  const { data, error } = await supabase.functions.invoke('shared-trip', {
+    body: { action: 'set_passcode', shareToken, passcode: passcode ? String(passcode).trim() : '' },
+  })
+  if (error || !data?.group) {
+    throw new Error(error?.message || data?.error || 'Unable to update collaborator passcode.')
+  }
+  if (passcode) saveSessionTripPasscode(shareToken, passcode)
+  return data.group
 }
 
 /**
@@ -152,7 +188,7 @@ export async function publishOrSyncSharedGroup(group, userId = null) {
     saveSharedTripCache(shareToken, result)
     return result
   } catch (err) {
-    console.warn('[sharedTripService] Remote upsert failed; local data is pending sync:', err)
+    logger.warn('[sharedTripService] Remote upsert failed; local data is pending sync:', err)
     return { ...hydratedLocal, shareUrl: getShareUrl(shareToken) }
   }
 }
@@ -166,6 +202,9 @@ export async function fetchSharedGroupByToken(shareToken) {
   // 1. Shared links are resolved by the token-scoped Edge Function. This avoids
   // exposing the underlying groups table to anonymous clients.
   try {
+    if (!supabase?.functions) {
+      throw new Error('Supabase client is not configured.')
+    }
     const { data, error } = await supabase.functions.invoke('shared-trip', {
       body: { action: 'get', shareToken },
     })
@@ -180,7 +219,7 @@ export async function fetchSharedGroupByToken(shareToken) {
     saveSharedTripCache(shareToken, groupWithActs)
     return { group: groupWithActs, error: null }
   } catch (err) {
-    console.warn('[sharedTripService] Remote fetch error:', err)
+    logger.warn('[sharedTripService] Remote fetch error:', err)
   }
 
   // 2. Fallback to local storage
@@ -212,7 +251,12 @@ export async function syncPendingTripData(shareToken) {
     }
 
     const { data, error } = await supabase.functions.invoke('shared-trip', {
-      body: { action: 'update', shareToken, updates },
+      body: {
+        action: 'update',
+        shareToken,
+        updates,
+        passcode: getSessionTripPasscode(shareToken) || undefined,
+      },
     })
     if (error || !data?.group) throw new Error(error?.message || data?.error || 'Shared trip sync failed.')
 
@@ -271,8 +315,16 @@ export async function updateSharedTripData(shareToken, { expenses, members, budg
 
   // 2. Update through the token-scoped Edge Function.
   try {
+    if (!supabase?.functions) {
+      throw new Error('Supabase client is not configured.')
+    }
     const { data, error } = await supabase.functions.invoke('shared-trip', {
-      body: { action: 'update', shareToken, updates },
+      body: {
+        action: 'update',
+        shareToken,
+        updates,
+        passcode: getSessionTripPasscode(shareToken) || undefined,
+      },
     })
     if (error || !data?.group) throw new Error(error?.message || data?.error || 'Shared trip update failed.')
 
@@ -289,7 +341,7 @@ export async function updateSharedTripData(shareToken, { expenses, members, budg
     saveSharedTripCache(shareToken, remoteGroup)
     return { ok: true, synced: true, group: remoteGroup }
   } catch (err) {
-    console.warn('[sharedTripService] Remote update failed; changes remain local:', err)
+    logger.warn('[sharedTripService] Remote update failed; changes remain local:', err)
     try {
       localStorage.setItem(`ft_pending_sync_${shareToken}`, JSON.stringify({
         shareToken,

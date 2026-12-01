@@ -2,6 +2,7 @@ import { useState, useEffect, lazy, Suspense } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
 import LoadingSpinner from '../components/LoadingSpinner'
+import { PageHeader, TabNavigation } from '../components/DesignSystem'
 import { PieChart, Target, Landmark, BellRing, Users } from 'lucide-react'
 
 const Budgets = lazy(() => import('./Budgets'))
@@ -44,51 +45,43 @@ export default function PlanningPage({ initialTab = 'budgets', initialRemindersM
 
   return (
     <Layout title={activeTab === 'budgets' ? 'Planning & Budgets' : 'Planning & Liabilities'}>
-      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        {TABS.map((tab) => {
-          const Icon = tab.icon
-          const active = activeTab === tab.id
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleSelectTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                active
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
-            </button>
-          )
-        })}
-      </div>
+      <PageHeader
+        title="Planning & Liabilities"
+        description="Manage monthly category budgets, savings goals, debts & EMIs, recurring bills, and shared expenses"
+      />
+
+      <TabNavigation
+        tabs={TABS}
+        activeTab={activeTab}
+        onChange={handleSelectTab}
+        ariaLabel="Planning workspace sections"
+      />
 
       {activeTab === 'bills' && (
-        <div className="mb-4 inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-800">
+        <div className="mb-5 inline-flex items-center gap-1 rounded-xl bg-white dark:bg-[#111827] p-1 border border-[#E2E8F0] dark:border-[#334155]">
           <button
             type="button"
             onClick={() => setRemindersMode('bills')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            aria-pressed={remindersMode === 'bills'}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               remindersMode === 'bills'
-                ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-[#4F46E5] text-white'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-[#F8FAFC]'
             }`}
           >
-            Recurring Bills & Subscriptions
+            Recurring Bills &amp; Subscriptions
           </button>
           <button
             type="button"
             onClick={() => setRemindersMode('reminders')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            aria-pressed={remindersMode === 'reminders'}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               remindersMode === 'reminders'
-                ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-[#4F46E5] text-white'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-[#F8FAFC]'
             }`}
           >
-            Custom Reminders & Alerts
+            Custom Reminders &amp; Alerts
           </button>
         </div>
       )}

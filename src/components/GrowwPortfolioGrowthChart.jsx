@@ -26,6 +26,7 @@ import {
 import { formatCurrency, formatCurrencyShort } from '../utils/formatCurrency'
 import { buildPortfolioTimeline } from '../utils/mfApi'
 
+import { logger } from '../utils/logger.js'
 const TIMEFRAMES = [
   { id: '1M', label: '1M' },
   { id: '3M', label: '3M' },
@@ -50,7 +51,7 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
 
   // Unique schemes list for selector
   const schemeOptions = [
-    { code: 'ALL', name: '✨ Entire Portfolio (All Funds)' },
+    { code: 'ALL', name: 'Entire Portfolio (All Funds)' },
     ...Object.values(funds.reduce((acc, f) => {
       const name = f.scheme_name
       if (!acc[name]) {
@@ -81,7 +82,7 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
           setHoveredPoint(null)
         }
       } catch (err) {
-        console.warn('Chart timeline load error:', err)
+        logger.warn('Chart timeline load error:', err)
       } finally {
         if (isMounted) setLoadingChart(false)
       }
@@ -177,6 +178,7 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
           <div className="flex flex-wrap items-center gap-2">
             {/* Scheme Dropdown */}
             <select
+              aria-label="Select Mutual Fund Scheme for Historical NAV"
               value={selectedScheme}
               onChange={(e) => setSelectedScheme(e.target.value)}
               className="text-xs font-medium bg-white dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-gray-700 dark:text-gray-200 shadow-sm focus:ring-1 focus:ring-emerald-500 focus:outline-none"
@@ -196,8 +198,8 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
                   onClick={() => setTimeframe(tf.id)}
                   className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
                     timeframe === tf.id
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 hover:bg-white/50'
+                      ? 'bg-emerald-700 text-white shadow-sm'
+                      : 'text-gray-700 dark:text-gray-300 hover:text-gray-900 hover:bg-white/50'
                   }`}
                 >
                   {tf.label}
@@ -210,8 +212,8 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
               onClick={() => setShowBenchmark(!showBenchmark)}
               className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
                 showBenchmark
-                  ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 shadow-xs'
-                  : 'bg-gray-100 text-gray-500 dark:bg-slate-800 dark:text-gray-400 hover:bg-gray-200'
+                  ? 'bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/30 shadow-xs'
+                  : 'bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-gray-300 hover:bg-gray-200'
               }`}
               title="Compare portfolio performance against Nifty 50 Total Return Index (TRI)"
             >
@@ -224,8 +226,8 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
               onClick={() => setShowSipCalculator(!showSipCalculator)}
               className={`text-xs font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
                 showSipCalculator
-                  ? 'bg-teal-600 text-white shadow-sm'
-                  : 'bg-teal-50 text-teal-700 hover:bg-teal-100 dark:bg-slate-800 dark:text-teal-300'
+                  ? 'bg-teal-700 text-white shadow-sm'
+                  : 'bg-teal-50 text-teal-800 hover:bg-teal-100 dark:bg-slate-800 dark:text-teal-300'
               }`}
             >
               <Calculator className="h-3.5 w-3.5" />
@@ -238,12 +240,12 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
       {/* Main Interactive Chart Area */}
       <div className="p-4 sm:p-6">
         {loadingChart ? (
-          <div className="h-72 flex flex-col items-center justify-center text-gray-400 gap-2">
+          <div className="h-72 flex flex-col items-center justify-center text-gray-600 dark:text-slate-400 gap-2">
             <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
             <p className="text-xs">Computing live historical AMFI NAV progression...</p>
           </div>
         ) : chartData.length === 0 ? (
-          <div className="h-72 flex flex-col items-center justify-center text-gray-400">
+          <div className="h-72 flex flex-col items-center justify-center text-gray-600 dark:text-slate-400">
             <p className="text-sm font-medium">No historical NAV series found for this range.</p>
           </div>
         ) : (
@@ -365,7 +367,7 @@ export default function GrowwPortfolioGrowthChart({ funds = [] }) {
               Invested Capital
             </span>
             {showBenchmark && (
-              <span className="flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+              <span className="flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
                 <span className="w-3 h-0.5 bg-amber-500 border-t border-dashed border-amber-500"></span>
                 Nifty 50 TRI (~14.2% p.a.)
               </span>

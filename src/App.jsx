@@ -9,6 +9,8 @@ import { CurrencyProvider } from './context/CurrencyContext'
 import { DesktopModeProvider } from './context/DesktopModeContext'
 import LoadingSpinner from './components/LoadingSpinner'
 import ErrorBoundary from './components/ErrorBoundary'
+import ConfigErrorScreen from './components/ConfigErrorScreen'
+import { isSupabaseConfigured, missingSupabaseEnvVars } from './lib/supabaseClient'
 
 
 const Login        = lazy(() => import('./pages/Login'))
@@ -90,6 +92,15 @@ function AppRoutes() {
 
 
 export default function App() {
+  if (!isSupabaseConfigured) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <ConfigErrorScreen missingVars={missingSupabaseEnvVars} />
+        </ThemeProvider>
+      </ErrorBoundary>
+    )
+  }
 
   return (
     <ErrorBoundary>

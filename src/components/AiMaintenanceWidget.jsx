@@ -17,6 +17,7 @@ import { getStoredHabitProfile, extractUserHabitProfile } from '../utils/habitMe
 import { runFullAiAnomalyAudit } from '../utils/anomalyDetector'
 import { formatCurrency } from '../utils/formatCurrency'
 
+import { logger } from '../utils/logger.js'
 export default function AiMaintenanceWidget({
   transactions = [],
   bills = [],
@@ -43,7 +44,7 @@ export default function AiMaintenanceWidget({
 
   // Standalone fallback: load data from Supabase if not supplied via props
   useEffect(() => {
-    if (transactions.length === 0) {
+    if (transactions.length === 0 && supabase?.auth) {
       supabase.auth.getUser().then(({ data: { user } }) => {
         if (!user) return
         supabase.from('transactions').select('*').eq('user_id', user.id).limit(200).then(({ data }) => {
@@ -104,7 +105,7 @@ export default function AiMaintenanceWidget({
 
       setLastSweepTime(new Date())
     } catch (err) {
-      console.warn('Manual maintenance sweep notice:', err)
+      logger.warn('Manual maintenance sweep notice:', err)
     } finally {
       setTimeout(() => {
         setIsRunningSweep(false)

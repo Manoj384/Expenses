@@ -3,7 +3,6 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from './AuthContext'
 import { formatCurrency } from '../utils/formatCurrency'
 import { today, isOverdue, daysUntil } from '../utils/dateUtils'
-import defaultSips from '../data/default_sips.json'
 
 const NotificationContext = createContext(null)
 
@@ -169,7 +168,7 @@ export function NotificationProvider({ children }) {
 
     // ── 2. Live SIPs Scanning ──────────────────────────────────────────────
     let activeSips = []
-    if (user) {
+    if (user && supabase) {
       try {
         const { data } = await supabase
           .from('sips')
@@ -178,9 +177,6 @@ export function NotificationProvider({ children }) {
           .eq('active', true)
         activeSips = data || []
       } catch {}
-    }
-    if (activeSips.length === 0) {
-      activeSips = defaultSips
     }
 
     if (preferences.sipAlerts) {

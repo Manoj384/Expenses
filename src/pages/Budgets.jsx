@@ -3,10 +3,12 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
-import LoadingSpinner from '../components/LoadingSpinner'
+import SkeletonPage from '../components/SkeletonLoader'
+import EmptyState from '../components/EmptyState'
 import SmartBudgetVelocityCard from '../components/SmartBudgetVelocityCard'
 import { formatCurrency, formatCurrencyShort } from '../utils/formatCurrency'
 import { startOfMonth, endOfMonth } from '../utils/dateUtils'
+import { budgetSchema, validateWithSchema } from '../utils/formSchemas'
 import {
   ShieldAlert,
   AlertTriangle,
@@ -187,8 +189,16 @@ export default function Budgets({ isEmbedded = false }) {
 
   const handleSaveBudget = async (e) => {
     e.preventDefault()
-    const limit = parseFloat(limitInput)
-    if (!limit || limit <= 0 || !editCategory) return
+    if (!editCategory) return
+    const validation = validateWithSchema(budgetSchema, {
+      monthly_limit: limitInput,
+      alert_threshold_pct: thresholdInput,
+    })
+    if (!validation.valid) {
+      setError(validation.firstError)
+      return
+    }
+    const limit = validation.data.monthly_limit
 
     setSaving(true)
     try {
@@ -196,7 +206,7 @@ export default function Budgets({ isEmbedded = false }) {
         user_id: user.id,
         category_id: editCategory.catId,
         monthly_limit: limit,
-        alert_threshold_pct: parseInt(thresholdInput) || 80,
+        alert_threshold_pct: Math.round(validation.data.alert_threshold_pct),
       }
 
       if (editCategory.budgetId) {
@@ -250,38 +260,45 @@ export default function Budgets({ isEmbedded = false }) {
         </div>
       )}
 
-      {/* Top Banner */}
-      <div className="card mb-6 bg-gradient-to-r from-slate-900 via-amber-950 to-slate-900 text-white p-6 border-none shadow-xl">
+      {loading ? (
+        <SkeletonPage />
+      ) : (
+      <>
+      {/* Top Summary Banner */}
+      <div className="card mb-5 p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="bg-amber-500/20 text-amber-300 text-xs px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5">
-                <Zap className="h-3 w-3 text-amber-400" />
-                Monthly Budget & Spending Velocity
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="bg-indigo-50 dark:bg-indigo-950/60 text-[#4F46E5] dark:text-indigo-300 text-xs px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5">
+                <Zap className="h-3 w-3" />
+                Monthly Budget &amp; Spending Velocity
               </span>
-              <span className="text-[11px] text-amber-300/80 font-medium">
+              <span className="text-xs text-[#64748B] dark:text-[#94A3B8] font-medium">
                 Day {currentDay} of {daysInMonth} ({daysRemaining} days left)
               </span>
             </div>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              {formatCurrency(totalSpent)} <span className="text-sm font-normal text-amber-200">spent of {formatCurrency(totalBudget)}</span>
-            </h2>
-            <div className="w-full max-w-md bg-white/10 rounded-full h-2.5 mt-2 overflow-hidden">
+            <p className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC] tabular-nums">
+              {formatCurrency(totalSpent)}{' '}
+              <span className="text-sm font-normal text-[#64748B] dark:text-[#94A3B8]">
+                spent of {formatCurrency(totalBudget)}
+              </span>
+            </p>
+            <div className="w-full max-w-md bg-slate-100 dark:bg-slate-800 rounded-full h-2.5 mt-2 overflow-hidden">
               <div
                 className={`h-2.5 rounded-full transition-all duration-500 ${
-                  totalPct >= 100 ? 'bg-rose-500' : totalPct >= 80 ? 'bg-amber-400' : 'bg-emerald-400'
+                  totalPct >= 100 ? 'bg-[#DC2626]' : totalPct >= 80 ? 'bg-[#D97706]' : 'bg-[#16A34A]'
                 }`}
                 style={{ width: `${Math.min(totalPct, 100)}%` }}
               ></div>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-xs text-amber-200 pt-1">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#64748B] dark:text-[#94A3B8] pt-1 tabular-nums">
               <span>{totalPct.toFixed(1)}% consumed</span>
               <span>•</span>
-              <span>Daily Burn: <strong className="text-white font-bold">{formatCurrency(overallDailyBurn)}/day</strong></span>
+              <span>Daily Burn: <strong className="text-[#0F172A] dark:text-[#F8FAFC] font-semibold">{formatCurrency(overallDailyBurn)}/day</strong></span>
               <span>•</span>
               <span>
                 Projected Total:{' '}
-                <strong className={overallProjectedSpend > totalBudget ? 'text-rose-300 font-bold' : 'text-emerald-300 font-bold'}>
+                <strong className={overallProjectedSpend > totalBudget ? 'text-[#DC2626] dark:text-rose-400 font-semibold' : 'text-[#15803D] dark:text-emerald-400 font-semibold'}>
                   {formatCurrency(overallProjectedSpend)}
                 </strong>
               </span>
@@ -290,18 +307,18 @@ export default function Budgets({ isEmbedded = false }) {
 
           <div className="flex flex-col sm:flex-row items-center gap-3">
             {overspentCount > 0 ? (
-              <div className="bg-rose-500/20 border border-rose-500/40 text-rose-300 px-4 py-2.5 rounded-xl text-xs flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-rose-400" />
-                <span>{overspentCount} Category Exceeded Limit!</span>
+              <div className="bg-red-50 dark:bg-rose-950/40 border border-red-200 dark:border-rose-800 text-[#DC2626] dark:text-rose-300 px-4 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                <span>{overspentCount} Category Exceeded Limit</span>
               </div>
             ) : atRiskCount > 0 ? (
-              <div className="bg-amber-500/20 border border-amber-500/40 text-amber-300 px-4 py-2.5 rounded-xl text-xs flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-amber-400" />
+              <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[#B45309] dark:text-amber-300 px-4 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 flex-shrink-0" />
                 <span>{atRiskCount} Categories at High Burn Velocity</span>
               </div>
             ) : (
-              <div className="bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 px-4 py-2.5 rounded-xl text-xs flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[#15803D] dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 flex-shrink-0" />
                 <span>Pacing Well • All Limits Safe</span>
               </div>
             )}
@@ -310,26 +327,26 @@ export default function Budgets({ isEmbedded = false }) {
       </div>
 
       {/* Zero-Based Budgeting (YNAB Envelope Assistant) */}
-      <div className="card mb-6 border border-indigo-100 dark:border-indigo-900/40 bg-gradient-to-br from-indigo-50/60 via-white to-purple-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/20 p-5 shadow-sm">
+      <div className="card mb-6 p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5 flex-1">
             <div className="flex items-center gap-2">
-              <span className="bg-indigo-600 text-white text-[11px] px-2.5 py-0.5 rounded-full font-bold inline-flex items-center gap-1.5 shadow-xs">
+              <span className="bg-[#4F46E5] text-white text-[11px] px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5">
                 <Layers className="h-3 w-3" />
                 Zero-Based Budgeting (YNAB Method)
               </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-[#64748B] dark:text-[#94A3B8]">
                 Give Every Rupee a Job
               </span>
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-2 pt-1">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Monthly Inflow:</span>
-              <span className="text-lg font-black text-slate-900 dark:text-white">{formatCurrency(monthlyIncome)}</span>
-              <span className="text-slate-400">•</span>
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Assigned:</span>
-              <span className="text-lg font-black text-indigo-600 dark:text-indigo-400">{formatCurrency(totalBudget)}</span>
-              <span className="text-slate-400">({assignedPct.toFixed(0)}%)</span>
+            <div className="flex flex-wrap items-baseline gap-2 pt-1 tabular-nums">
+              <span className="text-xs font-semibold text-[#64748B] dark:text-[#94A3B8]">Monthly Inflow:</span>
+              <span className="text-lg font-bold text-[#0F172A] dark:text-[#F8FAFC]">{formatCurrency(monthlyIncome)}</span>
+              <span className="text-[#64748B]">•</span>
+              <span className="text-xs font-semibold text-[#64748B] dark:text-[#94A3B8]">Assigned:</span>
+              <span className="text-lg font-bold text-[#4F46E5] dark:text-indigo-400">{formatCurrency(totalBudget)}</span>
+              <span className="text-[#64748B] dark:text-[#94A3B8]">({assignedPct.toFixed(0)}%)</span>
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300">
@@ -479,6 +496,14 @@ export default function Budgets({ isEmbedded = false }) {
       )}
 
       {/* Category Budget Cards */}
+      {budgetList.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            title="No expense categories budgeted yet"
+            description="Create expense categories in Settings or set monthly limits to track your spending pace."
+          />
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {budgetList.map((item) => (
           <div
@@ -567,6 +592,9 @@ export default function Budgets({ isEmbedded = false }) {
           </div>
         ))}
       </div>
+      )}
+      </>
+      )}
 
       {/* Edit Budget Modal */}
       {showModal && editCategory && (

@@ -11,13 +11,16 @@ import {
   ExternalLink,
   Target,
 } from 'lucide-react'
-import { getShareUrl } from '../features/splitwise/api/sharedTripService'
+import { getShareUrl, setSharedTripPasscode } from '../features/splitwise/api/sharedTripService'
 
 export default function ShareTripModal({ isOpen, onClose, group, onUpdateBudget }) {
   const [copied, setCopied] = useState(false)
   const [tripBudget, setTripBudget] = useState(group?.budget ? String(group.budget) : '')
   const [savingBudget, setSavingBudget] = useState(false)
   const [budgetSaved, setBudgetSaved] = useState(false)
+  const [collaboratorPin, setCollaboratorPin] = useState('')
+  const [savingPin, setSavingPin] = useState(false)
+  const [pinMsg, setPinMsg] = useState('')
 
   if (!group) return null
 
@@ -167,6 +170,51 @@ export default function ShareTripModal({ isOpen, onClose, group, onUpdateBudget 
           </div>
           <p className="text-[10px] text-gray-400">
             Everyone in this trip will see a visual progress gauge comparing total group spend against this budget.
+          </p>
+        </form>
+
+        {/* Collaborator Edit Passcode (protects remote mutations from link leaks) */}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            setPinMsg('')
+            setSavingPin(true)
+            try {
+              await setSharedTripPasscode(shareToken, collaboratorPin)
+              setPinMsg(collaboratorPin.trim() ? 'Collaborator edit passcode updated.' : 'Collaborator edit passcode cleared (owner-only edits).')
+              setCollaboratorPin('')
+            } catch (err) {
+              setPinMsg(err?.message || 'Unable to update passcode.')
+            } finally {
+              setSavingPin(false)
+            }
+          }}
+          className="pt-2 border-t border-gray-100 dark:border-slate-800 space-y-2"
+        >
+          <div className="flex items-center justify-between">
+            <label className="label flex items-center gap-1.5 mb-0" htmlFor="trip-collab-pin">
+              <Lock className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Collaborator Edit Passcode (4–32 chars)</span>
+            </label>
+            {pinMsg && <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">{pinMsg}</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              id="trip-collab-pin"
+              type="password"
+              minLength={4}
+              maxLength={32}
+              placeholder="Set PIN so friends can add/edit expenses"
+              value={collaboratorPin}
+              onChange={(e) => setCollaboratorPin(e.target.value)}
+              className="input-field text-xs flex-1"
+            />
+            <button type="submit" disabled={savingPin || (collaboratorPin.trim().length > 0 && collaboratorPin.trim().length < 4)} className="btn-secondary text-xs px-3 font-bold shrink-0">
+              {savingPin ? 'Saving...' : collaboratorPin.trim() ? 'Save PIN' : 'Owner-Only'}
+            </button>
+          </div>
+          <p className="text-[10px] text-gray-400">
+            Visitors without this PIN can view balances read-only; editing expenses requires the PIN or your owner session.
           </p>
         </form>
 

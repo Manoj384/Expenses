@@ -1,6 +1,7 @@
 import React from 'react'
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react'
 
+import { logger } from '../utils/logger.js'
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props)
@@ -12,7 +13,7 @@ export default class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error('ErrorBoundary caught an error:', error, errorInfo)
+    logger.error('ErrorBoundary caught an error:', error, errorInfo)
   }
 
   handleReload = () => {

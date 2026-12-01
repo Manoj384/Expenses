@@ -5,6 +5,7 @@
  */
 
 import { supabase } from '../lib/supabaseClient.js'
+import { isAiPrivacyConsentEnabled } from './aiPrivacy.js'
 
 // Provider credentials are intentionally never stored in the browser.
 
@@ -16,6 +17,7 @@ export const saveGeminiApiKey = () => false
  */
 export function buildSystemPrompt(context = {}) {
   const {
+    userName = 'there',
     netWorth = null,
     investedAmount = null,
     currentPortfolio = null,
@@ -24,6 +26,11 @@ export function buildSystemPrompt(context = {}) {
     upcomingBills = [],
     recentTransactions = []
   } = context
+
+  const safeName = (typeof userName === 'string' && userName.trim()) ? userName.trim() : 'there'
+  const introLine = safeName === 'there'
+    ? "You are the user's Personal Elite AI Financial Advisor & Wealth Copilot.\nYou have direct, real-time access to the user's actual financial telemetry:"
+    : `You are ${safeName}'s Personal Elite AI Financial Advisor & Wealth Copilot.\nYou have direct, real-time access to ${safeName}'s actual financial telemetry:`
 
   const formatTelemetry = (val) =>
     typeof val === 'number' ? `₹${Number(val).toLocaleString('en-IN')}` : 'Not recorded yet'
@@ -38,8 +45,7 @@ export function buildSystemPrompt(context = {}) {
     .map(t => `${t.date || ''} - ${t.note || 'Expense'}: ₹${Number(t.amount || 0)} (${t.type || 'expense'})`)
     .join('; ')
 
-  return `You are Manoj's Personal Elite AI Financial Advisor & Wealth Copilot.
-You have direct, real-time access to Manoj's actual financial telemetry:
+  return `${introLine}
 - Net Worth: ${formatTelemetry(netWorth)}
 - Monthly Take-Home Income: ${formatTelemetry(monthlyIncome)}
 - This Month's Expenses: ${formatTelemetry(monthlyExpense)}
@@ -48,7 +54,7 @@ You have direct, real-time access to Manoj's actual financial telemetry:
 - Recent Spends: ${recentTxnSummary || 'None recorded yet'}
 
 Guidelines for your responses:
-1. Speak directly to Manoj with concise, high-impact intelligence grounded strictly in the telemetry above. Never hallucinate amounts or transactions.
+1. Speak directly to ${safeName === 'there' ? 'the user' : safeName} with concise, high-impact intelligence grounded strictly in the telemetry above. Never hallucinate amounts or transactions.
 2. If the user asks to add, record, or log an expense or income, you MUST format your proposal in a markdown JSON block:
 \`\`\`json
 {
@@ -84,28 +90,88 @@ export function parseProposedTransaction(text) {
 }
 
 /**
+ * Extracts structured availability info from Supabase Edge Function errors
+ */
+export function classifyEdgeFunctionError(error, data) {
+  const status = error?.context?.status || error?.status || data?.status || null
+  const rawMessage = error?.message || data?.error || 'AI service is currently unavailable.'
+  const lower = String(rawMessage).toLowerCase()
+  const isEdgeUnavailable =
+    status === 404 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    error?.name === 'FunctionsHttpError' ||
+    error?.name === 'FunctionsFetchError' ||
+    error?.name === 'FunctionsRelayError' ||
+    lower.includes('edge function') ||
+    lower.includes('not configured') ||
+    lower.includes('failed to send a request') ||
+    lower.includes('404')
+
+  let friendlyMessage = rawMessage
+  if (status === 404) {
+    friendlyMessage = 'AI Edge Function (ai-gateway) is not deployed (404).'
+  } else if (status && status >= 500) {
+    friendlyMessage = `AI Edge Function encountered a server error (${status}).`
+  } else if (isEdgeUnavailable && !lower.includes('not configured')) {
+    friendlyMessage = 'AI Edge Function (ai-gateway) is currently unreachable.'
+  }
+
+  return { status, message: friendlyMessage, isEdgeUnavailable }
+}
+
+/**
  * Executes a query against Gemini API with automatic model cascading
  */
 export async function queryGeminiAi(userPrompt, context = {}) {
   try {
     if (!supabase?.functions) {
-      throw new Error('Supabase AI gateway is not configured in this environment.')
+      return {
+        success: false,
+        text: null,
+        error: 'Supabase AI gateway is not configured in this environment.',
+        isEdgeUnavailable: true,
+        status: null,
+      }
     }
+    const allowContext = isAiPrivacyConsentEnabled()
+    const systemInstruction = allowContext
+      ? buildSystemPrompt(context)
+      : 'You are a helpful Personal Finance Assistant. Answer only using general financial guidance and do not fabricate user balances or transactions (user financial context sharing is disabled in Settings).'
     const { data, error } = await supabase.functions.invoke('ai-gateway', {
       body: {
         prompt: userPrompt,
-        systemInstruction: buildSystemPrompt(context),
+        systemInstruction,
         maxOutputTokens: 450,
         temperature: 0.5,
       },
     })
-    if (error || !data?.text) throw new Error(error?.message || data?.error || 'AI request failed')
+    if (error || !data?.text) {
+      const classified = classifyEdgeFunctionError(error, data)
+      return {
+        success: false,
+        text: null,
+        error: classified.message,
+        isEdgeUnavailable: classified.isEdgeUnavailable,
+        status: classified.status,
+      }
+    }
     return {
       success: true,
       text: data.text.trim(),
       speechText: data.text.replace(/[*_#`]/g, ''),
+      isEdgeUnavailable: false,
     }
   } catch (err) {
-    return { success: false, text: null, error: err.message || 'AI request failed' }
+    const classified = classifyEdgeFunctionError(err, null)
+    return {
+      success: false,
+      text: null,
+      error: classified.message,
+      isEdgeUnavailable: classified.isEdgeUnavailable,
+      status: classified.status,
+    }
   }
 }

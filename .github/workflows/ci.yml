@@ -26,8 +26,11 @@ jobs:
       - name: Run Oxlint (0 warnings / 0 errors enforced)
         run: npm run lint
 
-      - name: Run Master End-to-End & Security Audit Suite
+      - name: Run Unit Tests (Vitest)
         run: npm test
+
+      - name: Run Master End-to-End & Security Audit Suite
+        run: npm run audit
 
       - name: Run Production Bundle Build
         run: npm run build
@@ -68,3 +71,78 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 14
+
+  rls-integration:
+    name: Live Supabase RLS Cross-User Isolation Suite
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start Local Supabase Stack
+        run: npx supabase start
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Real DB RLS Cross-User Isolation Tests
+        run: |
+          eval "$(npx supabase status -o env)"
+          SUPABASE_LOCAL_URL="$API_URL" \
+          VITE_SUPABASE_URL="$API_URL" \
+          VITE_SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+          npm run test:e2e:rls -- --project="Desktop Chromium"
+
+      - name: Stop Local Supabase Stack
+        if: always()
+        run: npx supabase stop
+
+  rls-integration-staging:
+    name: Staging Supabase RLS Cross-User Isolation Suite
+    needs: verify
+    if: ${{ secrets.STAGING_SUPABASE_URL != '' && secrets.SUPABASE_TEST_USER_A_EMAIL != '' && secrets.SUPABASE_TEST_USER_B_EMAIL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Staging Cross-User RLS Isolation Tests
+        run: npm run test:e2e:rls -- --project="Desktop Chromium"
+        env:
+          SUPABASE_LOCAL_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          VITE_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          SUPABASE_TEST_USER_A_EMAIL: ${{ secrets.SUPABASE_TEST_USER_A_EMAIL }}
+          SUPABASE_TEST_USER_A_PASSWORD: ${{ secrets.SUPABASE_TEST_USER_A_PASSWORD }}
+          SUPABASE_TEST_USER_B_EMAIL: ${{ secrets.SUPABASE_TEST_USER_B_EMAIL }}
+          SUPABASE_TEST_USER_B_PASSWORD: ${{ secrets.SUPABASE_TEST_USER_B_PASSWORD }}

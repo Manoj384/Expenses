@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useTheme } from '../context/ThemeContext'
+import { parseAiAppCommand } from '../utils/aiCommandRouter'
 import {
   Sparkles,
   Bot,
@@ -31,9 +34,11 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import TransactionConfirmationCard from './TransactionConfirmationCard'
-import savedGrowwData from '../data/groww_holdings.json'
-import defaultSips from '../data/default_sips.json'
+import { isAiPrivacyConsentEnabled } from '../utils/aiPrivacy'
+import { getOrFetchAiContext, invalidateAiContextCache } from '../utils/aiContextCache'
+import { today, toLocalDateString, startOfMonth as getStartOfMonth, endOfMonth as getEndOfMonth } from '../utils/dateUtils'
 
+import { logger } from '../utils/logger.js'
 function parseSipTargetQuery(text) {
   const lower = text.toLowerCase()
 
@@ -110,15 +115,18 @@ function calculateForwardSip(monthlyAmt, years) {
 const QUICK_PROMPTS = [
   { label: '🍔 Food Last Month', prompt: 'How much did I spend on food last month?' },
   { label: '📊 Month Comparison', prompt: 'Compare this month with last month' },
-  { label: '🛍️ Afford ₹15,000?', prompt: 'Can I afford a ₹15,000 purchase this month?' },
-  { label: '💳 Total Debt', prompt: 'Show my total debt' },
-  { label: '🚀 +₹5,000 Extra Loan', prompt: 'If I pay an additional ₹5,000 every month, how much earlier can I close this loan?' },
+  { label: '🎯 Set Food Budget', prompt: 'Set Food budget to 8000' },
+  { label: '🏆 Add Savings Goal', prompt: 'Create goal Emergency Fund target 200000' },
+  { label: '🧾 Add Bill', prompt: 'Add bill WiFi 999 due day 10' },
   { label: '⛽ Log ₹450 Petrol', prompt: 'I spent ₹450 on petrol today' },
 ]
 
-export default function AiChatbotWidget({ isEmbedded = false }) {
-  const { user } = useAuth()
+export default function AiChatbotWidget({ isEmbedded = false, initialPrompt = '' }) {
+  const { user, displayName } = useAuth()
   const toast = useToast()
+  const navigate = useNavigate()
+  const { isDark, toggleTheme } = useTheme()
+  const handledInitialPromptRef = useRef('')
   const [isOpen, setIsOpen] = useState(false)
   const [isExpanded, setIsExpanded] = useState(false)
   const [inputMessage, setInputMessage] = useState('')
@@ -127,6 +135,7 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
   const [isListening, setIsListening] = useState(false)
   const [speechSupported, setSpeechSupported] = useState(true)
   const [showSettings, setShowSettings] = useState(false)
+  const [edgeError, setEdgeError] = useState(null)
   const [financialContext, setFinancialContext] = useState({})
   const [chatHistory, setChatHistory] = useState(() => {
     try {
@@ -216,140 +225,130 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
     }
   }, [])
 
-  // Load Real-time Financial Context from Supabase
-  const loadFinancialContext = useCallback(async () => {
+  // Load Real-time Financial Context from Supabase (cached for 60s, invalidated on writes)
+  const loadFinancialContext = useCallback(async (force = false) => {
     if (!user) return
     try {
-      const now = new Date()
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
-      const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10)
-      const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 10)
-      const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().slice(0, 10)
+      const { data: ctx } = await getOrFetchAiContext({
+        userId: `widget_${user.id}`,
+        force,
+        fetcher: async () => {
+          const now = new Date()
+          const startOfMonth = getStartOfMonth(now)
+          const endOfMonth = getEndOfMonth(now)
+          const lastMonthStart = toLocalDateString(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+          const lastMonthEnd = toLocalDateString(new Date(now.getFullYear(), now.getMonth(), 0))
 
-      // 1. Transactions (This Month + Last Month) & Categories
-      const [{ data: txns }, { data: lastTxns }, { data: cats }] = await Promise.all([
-        supabase
-          .from('transactions')
-          .select('*, categories(name)')
-          .eq('user_id', user.id)
-          .gte('date', startOfMonth)
-          .lte('date', endOfMonth),
-        supabase
-          .from('transactions')
-          .select('*, categories(name)')
-          .eq('user_id', user.id)
-          .gte('date', lastMonthStart)
-          .lte('date', lastMonthEnd),
-        supabase
-          .from('categories')
-          .select('id, name, type')
-          .eq('user_id', user.id),
-      ])
+          // 1. Transactions (This Month + Last Month) & Categories
+          const [{ data: txns }, { data: lastTxns }, { data: cats }] = await Promise.all([
+            supabase
+              .from('transactions')
+              .select('*, categories(name)')
+              .eq('user_id', user.id)
+              .gte('date', startOfMonth)
+              .lte('date', endOfMonth),
+            supabase
+              .from('transactions')
+              .select('*, categories(name)')
+              .eq('user_id', user.id)
+              .gte('date', lastMonthStart)
+              .lte('date', lastMonthEnd),
+            supabase
+              .from('categories')
+              .select('id, name, type')
+              .eq('user_id', user.id),
+          ])
 
-      const opSummary = calculateOperatingSummary({
-        transactions: txns || [],
-        categories: cats || [],
-      })
-      const lastOpSummary = calculateOperatingSummary({
-        transactions: lastTxns || [],
-        categories: cats || [],
-      })
+          const opSummary = calculateOperatingSummary({
+            transactions: txns || [],
+            categories: cats || [],
+          })
+          const lastOpSummary = calculateOperatingSummary({
+            transactions: lastTxns || [],
+            categories: cats || [],
+          })
 
-      const income = opSummary.totalIncome
-      const expense = opSummary.operatingExpenses
+          const income = opSummary.totalIncome
+          const expense = opSummary.operatingExpenses
 
-      const catNameMap = new Map((cats || []).map((c) => [c.id, c.name]))
-      const buildCatSpend = (list) => {
-        const map = {}
-        ;(list || []).forEach((t) => {
-          if (t.type !== 'income' && t.type !== 'savings' && t.type !== 'transfer' && t.type !== 'investment') {
-            const amt = Number(t.amount) || 0
-            const cat = t.categories?.name || catNameMap.get(t.category_id) || 'Other'
-            map[cat] = (map[cat] || 0) + amt
+          const catNameMap = new Map((cats || []).map((c) => [c.id, c.name]))
+          const buildCatSpend = (list) => {
+            const map = {}
+            ;(list || []).forEach((t) => {
+              if (t.type !== 'income' && t.type !== 'savings' && t.type !== 'transfer' && t.type !== 'investment') {
+                const amt = Number(t.amount) || 0
+                const cat = t.categories?.name || catNameMap.get(t.category_id) || 'Other'
+                map[cat] = (map[cat] || 0) + amt
+              }
+            })
+            return map
           }
-        })
-        return map
-      }
-      const categorySpend = buildCatSpend(txns)
-      const lastMonthCategorySpend = buildCatSpend(lastTxns)
+          const categorySpend = buildCatSpend(txns)
+          const lastMonthCategorySpend = buildCatSpend(lastTxns)
 
-      // 2. Debts
-      const { data: debts } = await supabase
-        .from('debts')
-        .select('*')
-        .eq('user_id', user.id)
+          // 2. Debts, SIPs, Mutual Funds, Goals in parallel
+          const [{ data: debts }, { data: sipsData }, { data: mfsData }, { data: goalsData }] = await Promise.all([
+            supabase.from('debts').select('*').eq('user_id', user.id),
+            supabase.from('sips').select('*').eq('user_id', user.id).eq('active', true),
+            supabase.from('mutual_funds').select('*').eq('user_id', user.id),
+            supabase.from('goals').select('*').eq('user_id', user.id),
+          ])
 
-      let totalDebt = 0
-      if (debts) {
-        debts.forEach((d) => {
-          totalDebt += Number(d.outstanding) || 0
-        })
-      }
+          let totalDebt = 0
+          if (debts) {
+            debts.forEach((d) => {
+              totalDebt += Number(d.outstanding) || 0
+            })
+          }
 
-      // 3. SIPs (with defaultSips fallback if empty in DB)
-      const { data: sipsData } = await supabase
-        .from('sips')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('active', true)
+          const sipsList = sipsData || []
+          const mfList = mfsData || []
 
-      const sipsList = sipsData && sipsData.length > 0 ? sipsData : defaultSips
+          let totalMfValue = 0
+          let totalMfGain = 0
+          mfList.forEach((mf) => {
+            const curVal = Number(mf.current_value) || (Number(mf.units || 0) * Number(mf.current_nav || mf.nav || 0))
+            const invVal = Number(mf.invested_amount) || (Number(mf.units || 0) * Number(mf.avg_nav || mf.nav || 0))
+            totalMfValue += curVal
+            totalMfGain += (curVal - invVal)
+          })
 
-      // 4. Mutual Funds (with savedGrowwData fallback if empty in DB)
-      const { data: mfsData } = await supabase
-        .from('mutual_funds')
-        .select('*')
-        .eq('user_id', user.id)
+          const goalsList = goalsData || []
+          const goalsCount = goalsList.length
+          const goalsTarget = goalsList.reduce((sum, g) => sum + (Number(g.target_amount) || 0), 0)
 
-      const mfList = mfsData && mfsData.length > 0 ? mfsData : savedGrowwData
+          const netSavings = income - expense
+          const savingsRate = income > 0 ? Math.round((netSavings / income) * 100) : 0
 
-      let totalMfValue = 0
-      let totalMfGain = 0
-      mfList.forEach((mf) => {
-        const curVal = Number(mf.current_value) || (Number(mf.units || 0) * Number(mf.current_nav || mf.nav || 0))
-        const invVal = Number(mf.invested_amount) || (Number(mf.units || 0) * Number(mf.avg_nav || mf.nav || 0))
-        totalMfValue += curVal
-        totalMfGain += (curVal - invVal)
+          return {
+            userName: displayName,
+            monthIncome: income,
+            monthExpense: expense,
+            lastMonthIncome: lastOpSummary.totalIncome,
+            lastMonthExpense: lastOpSummary.operatingExpenses,
+            lastMonthCategorySpend,
+            netSavings,
+            savingsRate,
+            totalDebt,
+            activeSips: sipsList.length,
+            sipsList,
+            debtsList: debts || [],
+            totalMfValue,
+            totalMfGain,
+            mfList,
+            goalsCount,
+            goalsTarget,
+            goalsList,
+            categorySpend,
+            recentTxns: txns || [],
+          }
+        },
       })
-
-      // 5. Goals (strictly from Supabase goals table)
-      const { data: goalsData } = await supabase
-        .from('goals')
-        .select('*')
-        .eq('user_id', user.id)
-
-      const goalsList = goalsData || []
-      const goalsCount = goalsList.length
-      const goalsTarget = goalsList.reduce((sum, g) => sum + (Number(g.target_amount) || 0), 0)
-
-      const netSavings = income - expense
-      const savingsRate = income > 0 ? Math.round((netSavings / income) * 100) : 0
-
-      setFinancialContext({
-        monthIncome: income,
-        monthExpense: expense,
-        lastMonthIncome: lastOpSummary.totalIncome,
-        lastMonthExpense: lastOpSummary.operatingExpenses,
-        lastMonthCategorySpend,
-        netSavings,
-        savingsRate,
-        totalDebt,
-        activeSips: sipsList.length,
-        sipsList,
-        debtsList: debts || [],
-        totalMfValue,
-        totalMfGain,
-        mfList,
-        goalsCount,
-        goalsTarget,
-        goalsList,
-        categorySpend,
-        recentTxns: txns || [],
-      })
+      setFinancialContext(ctx)
     } catch (err) {
-      console.warn('Failed to load live AI financial context:', err)
+      logger.warn('Failed to load live AI financial context:', err)
     }
-  }, [user])
+  }, [user, displayName])
 
   useEffect(() => {
     if (isOpen || isEmbedded) {
@@ -490,9 +489,46 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
     return null
   }
 
-  // Prepare proposed transaction or answer grounded questions (NEVER writes to DB without user confirmation)
+  // Prepare proposed transaction, module creation, navigation, or grounded answer (NEVER writes without confirmation)
   const executeDatabaseIntent = async (text) => {
     if (!user || !text) return { handled: false }
+
+    const appCmd = parseAiAppCommand(text)
+    if (appCmd) {
+      if (appCmd.kind === 'NAVIGATE') {
+        navigate(appCmd.path)
+        return {
+          handled: true,
+          text: `Opened **${appCmd.label}** (${appCmd.path}).`,
+        }
+      }
+      if (appCmd.kind === 'THEME') {
+        if ((appCmd.mode === 'dark' && !isDark) || (appCmd.mode === 'light' && isDark)) {
+          toggleTheme()
+        }
+        return {
+          handled: true,
+          text: `Switched appearance to **${appCmd.mode === 'dark' ? 'Dark Theme' : 'Light Theme'}**.`,
+        }
+      }
+      if (appCmd.kind === 'EVENT') {
+        window.dispatchEvent(new CustomEvent(appCmd.eventName))
+        return {
+          handled: true,
+          text: `Launched **${appCmd.label}**.`,
+        }
+      }
+      if (appCmd.kind === 'PROPOSE_ACTION') {
+        return {
+          handled: true,
+          proposal: {
+            action: appCmd.action,
+            data: appCmd.data,
+          },
+          text: `Ready to save this **${appCmd.action.replace('CREATE_', '').toLowerCase()}**. Review the details below and click **Confirm & Save**.`,
+        }
+      }
+    }
 
     const groundedAnswer = answerGroundedFinanceQuestion(text, financialContext)
     if (groundedAnswer) {
@@ -543,7 +579,7 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
           paymentMethod: matchedPm?.name || parsed.paymentMethod || 'Default',
           payment_method_id: matchedPm?.id || null,
           note: parsed.description || 'AI Suggested Transaction',
-          date: parsed.date || new Date().toISOString().slice(0, 10),
+          date: parsed.date || today(),
         }
 
         return {
@@ -555,18 +591,198 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
           text: 'I drafted a transaction from your message. Review the details below and click **Confirm & Add Transaction** to save it.',
         }
       } catch (dbErr) {
-        console.warn('Draft transaction prep failed:', dbErr)
+        logger.warn('Draft transaction prep failed:', dbErr)
       }
     }
 
     return { handled: false }
   }
 
-  // Commit proposed transaction ONLY after explicit user approval
-  const handleConfirmProposal = async (msgId, proposalData) => {
+  // Commit proposed action ONLY after explicit user approval
+  const handleConfirmProposal = async (msgId, proposalData, actionType = 'ADD_TRANSACTION') => {
     if (!user || !proposalData) return
     setSavingProposalId(msgId)
     try {
+      if (actionType === 'CREATE_BUDGET') {
+        const { data: cats } = await supabase
+          .from('categories')
+          .select('id, name, type')
+          .eq('user_id', user.id)
+        const queryCat = (proposalData.category || '').toLowerCase()
+        let matched = (cats || []).find(
+          (c) =>
+            c.type === 'expense' &&
+            (c.name.toLowerCase().includes(queryCat) || queryCat.includes(c.name.toLowerCase()))
+        )
+        if (!matched) {
+          const { data: newCat, error: catErr } = await supabase
+            .from('categories')
+            .insert({ user_id: user.id, name: proposalData.category || 'General', type: 'expense' })
+            .select('id, name')
+            .single()
+          if (catErr) throw catErr
+          matched = newCat
+        }
+
+        const { data: existingBudget } = await supabase
+          .from('budgets')
+          .select('id')
+          .eq('user_id', user.id)
+          .eq('category_id', matched.id)
+          .maybeSingle()
+
+        const { error: budgetErr } = existingBudget?.id
+          ? await supabase
+              .from('budgets')
+              .update({ monthly_limit: Number(proposalData.monthly_limit) })
+              .eq('id', existingBudget.id)
+              .eq('user_id', user.id)
+          : await supabase.from('budgets').insert({
+              user_id: user.id,
+              category_id: matched.id,
+              monthly_limit: Number(proposalData.monthly_limit),
+            })
+        if (budgetErr) throw budgetErr
+        toast.success(`Budget for ${matched.name} saved!`)
+        setChatHistory((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  proposalConfirmed: true,
+                  isAction: true,
+                  transaction: {
+                    description: `Budget: ${matched.name}`,
+                    amount: proposalData.monthly_limit,
+                    category: 'Budgets',
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (actionType === 'CREATE_GOAL') {
+        const { error: goalErr } = await supabase.from('goals').insert({
+          user_id: user.id,
+          name: proposalData.name,
+          target_amount: Number(proposalData.target_amount),
+          saved_amount: 0,
+        })
+        if (goalErr) throw goalErr
+        toast.success(`Goal "${proposalData.name}" created!`)
+        setChatHistory((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  proposalConfirmed: true,
+                  isAction: true,
+                  transaction: {
+                    description: `Goal: ${proposalData.name}`,
+                    amount: proposalData.target_amount,
+                    category: 'Savings Goals',
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (actionType === 'CREATE_BILL') {
+        const { error: billErr } = await supabase.from('bills').insert({
+          user_id: user.id,
+          name: proposalData.name,
+          amount: Number(proposalData.amount),
+          due_day: Number(proposalData.due_day || 5),
+          category: 'utilities',
+          frequency: 'monthly',
+          is_paid: false,
+        })
+        if (billErr) throw billErr
+        toast.success(`Bill "${proposalData.name}" added!`)
+        setChatHistory((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  proposalConfirmed: true,
+                  isAction: true,
+                  transaction: {
+                    description: `Bill: ${proposalData.name}`,
+                    amount: proposalData.amount,
+                    category: `Due Day ${proposalData.due_day || 5}`,
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (actionType === 'CREATE_SIP') {
+        const { error: sipErr } = await supabase.from('sips').insert({
+          user_id: user.id,
+          name: proposalData.name,
+          amount: Number(proposalData.amount),
+          frequency: proposalData.frequency || 'monthly',
+          next_due_date: today(),
+          active: true,
+        })
+        if (sipErr) throw sipErr
+        toast.success(`SIP "${proposalData.name}" scheduled!`)
+        setChatHistory((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  proposalConfirmed: true,
+                  isAction: true,
+                  transaction: {
+                    description: `SIP: ${proposalData.name}`,
+                    amount: proposalData.amount,
+                    category: proposalData.frequency || 'monthly',
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      if (actionType === 'CREATE_DEBT') {
+        const { error: debtErr } = await supabase.from('debts').insert({
+          user_id: user.id,
+          name: proposalData.name,
+          type: 'borrowed',
+          principal: Number(proposalData.outstanding),
+          outstanding: Number(proposalData.outstanding),
+          emi: Number(proposalData.emi || 0),
+          status: 'active',
+        })
+        if (debtErr) throw debtErr
+        toast.success(`Loan "${proposalData.name}" added!`)
+        setChatHistory((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  proposalConfirmed: true,
+                  isAction: true,
+                  transaction: {
+                    description: `Loan: ${proposalData.name}`,
+                    amount: proposalData.outstanding,
+                    category: 'Debts & Loans',
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
       let categoryId = proposalData.category_id || null
       let paymentMethodId = proposalData.payment_method_id || null
 
@@ -589,13 +805,14 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
         category_id: categoryId,
         payment_method_id: paymentMethodId,
         note: proposalData.note || 'AI Confirmed Transaction',
-        date: proposalData.date || new Date().toISOString().slice(0, 10),
+        date: proposalData.date || today(),
       }
 
       const { data, error } = await supabase.from('transactions').insert([newTxn]).select()
       if (error) throw error
 
-      await loadFinancialContext()
+      invalidateAiContextCache()
+      await loadFinancialContext(true)
       window.dispatchEvent(new CustomEvent('transaction-updated'))
       toast.success('Transaction saved to ledger!')
 
@@ -660,11 +877,16 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
         return
       }
 
-      // Step 2: Query AI Advisor with strictly grounded financial context
+      // Step 2: Query AI Advisor (send financial context ONLY if privacy consent is enabled)
+      setEdgeError(null)
+      const consentEnabled = isAiPrivacyConsentEnabled()
       const aiResponse = await askFinancialAdvisorAi(
         queryText,
-        financialContext,
-        chatHistory
+        consentEnabled ? financialContext : { userName: financialContext.userName },
+        chatHistory,
+        {
+          onEdgeUnavailable: (errInfo) => setEdgeError(errInfo),
+        }
       )
 
       const parsedProposal = parseProposedTransaction(aiResponse || '')
@@ -682,12 +904,15 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
 
       setChatHistory((prev) => [...prev, aiMessage])
     } catch (err) {
+      if (err?.isEdgeUnavailable) {
+        setEdgeError({ status: err.status || null, message: err.message })
+      }
       setChatHistory((prev) => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           sender: 'ai',
-          text: `⚠️ **Error Processing Request:** ${err.message || 'Unable to connect to AI engine. Please verify your Gemini API key in settings.'}`,
+          text: `⚠️ **Error Processing Request:** ${err.message || 'Unable to connect to the secure AI gateway.'}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ])
@@ -695,6 +920,21 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
       setLoading(false)
     }
   }
+
+  const sendRef = useRef(null)
+  useEffect(() => {
+    sendRef.current = handleSendMessage
+  })
+
+  useEffect(() => {
+    const clean = (initialPrompt || '').trim()
+    if (!clean || !user || handledInitialPromptRef.current === clean) return
+    handledInitialPromptRef.current = clean
+    const timer = setTimeout(() => {
+      sendRef.current?.(clean)
+    }, 120)
+    return () => clearTimeout(timer)
+  }, [initialPrompt, user])
 
   const handleClearHistory = () => {
     const welcome = [
@@ -799,6 +1039,36 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
             </div>
           )}
 
+          {/* Edge Function Unavailable Banner */}
+          {edgeError && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] flex items-center justify-between gap-2 flex-shrink-0"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+                <div className="min-w-0">
+                  <span className="font-bold">AI service unavailable: </span>
+                  <span>{edgeError.message}</span>
+                  <span
+                    className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900/70 text-[10px] font-semibold cursor-help"
+                    title="Deploy the Supabase Edge Function: supabase functions deploy ai-gateway, and set GEMINI_API_KEY in project secrets."
+                  >
+                    <HelpCircle className="h-3 w-3" /> Setup required
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEdgeError(null)}
+                aria-label="Dismiss AI gateway notice"
+                className="p-1 rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/50 flex-shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Chat Messages Area */}
           <div className="flex-1 p-3.5 space-y-3.5 overflow-y-auto bg-gray-50/50 dark:bg-slate-950/50 text-xs">
             {chatHistory.map((msg) => (
@@ -837,11 +1107,11 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
                     })}
                   </div>
 
-                  {/* Two-Step Confirmation Card for AI Proposed Transactions */}
+                  {/* Two-Step Confirmation Card for AI Proposed Actions */}
                   {msg.proposal && !msg.proposalConfirmed && !msg.proposalDismissed && (
                     <TransactionConfirmationCard
                       proposal={msg.proposal}
-                      onConfirm={(data) => handleConfirmProposal(msg.id, data)}
+                      onConfirm={(data, actionType) => handleConfirmProposal(msg.id, data, actionType)}
                       onCancel={() => handleDismissProposal(msg.id)}
                       loading={savingProposalId === msg.id}
                     />
@@ -872,7 +1142,7 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
 
                   <div
                     className={`text-[9px] mt-1 text-right ${
-                      msg.sender === 'user' ? 'text-blue-100' : 'text-gray-400 dark:text-slate-500'
+                      msg.sender === 'user' ? 'text-blue-100' : 'text-gray-600 dark:text-slate-400'
                     }`}
                   >
                     {msg.timestamp}
@@ -935,9 +1205,10 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
                   className={`absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg transition-colors ${
                     isListening
                       ? 'bg-rose-500 text-white animate-pulse'
-                      : 'text-gray-400 hover:text-blue-600 dark:hover:text-blue-400'
+                      : 'text-gray-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400'
                   }`}
                   title={isListening ? 'Listening... click to stop' : 'Voice Dictate'}
+                  aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
                 >
                   {isListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                 </button>
@@ -948,6 +1219,7 @@ export default function AiChatbotWidget({ isEmbedded = false }) {
                 disabled={!inputMessage.trim() || loading}
                 className="p-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs transition-colors"
                 title="Send Message"
+                aria-label="Send message"
               >
                 <Send className="h-4 w-4" />
               </button>

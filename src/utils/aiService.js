@@ -7,7 +7,10 @@
 
 import { supabase } from '../lib/supabaseClient.js'
 import { buildHabitContextPrompt } from './habitMemory.js'
+import { isAiPrivacyConsentEnabled } from './aiPrivacy.js'
+import { classifyEdgeFunctionError } from './geminiAiService.js'
 
+import { logger } from './logger.js'
 // Compatibility helpers for legacy UI settings. API credentials are server-managed.
 export const getGeminiApiKey = () => ''
 export const setGeminiApiKey = () => {}
@@ -46,13 +49,24 @@ async function callAi(prompt, inlineData = null, systemInstruction = null, optio
     invokeOptions.signal = options.signal
   }
 
+  if (!supabase?.functions) {
+    const err = new Error('Supabase AI gateway is not configured in this environment.')
+    err.isEdgeUnavailable = true
+    err.status = null
+    throw err
+  }
+
   const { data, error } = await supabase.functions.invoke('ai-gateway', invokeOptions)
 
   if (error || !data?.text) {
     if (options.signal?.aborted) {
       throw new Error('AI analysis cancelled by user.')
     }
-    throw new Error(error?.message || data?.error || 'AI service is currently unavailable.')
+    const classified = classifyEdgeFunctionError(error, data)
+    const err = new Error(classified.message)
+    err.isEdgeUnavailable = classified.isEdgeUnavailable
+    err.status = classified.status
+    throw err
   }
 
   return data.text
@@ -115,7 +129,7 @@ Extract:
 - Category (choose best fit: Food & Dining, Groceries, Shopping, Fuel, Utilities, Healthcare, Entertainment, Travel, Bills, Other)
 - Payment Method (e.g., UPI, Card, Cash, OneCard, HDFC, ICICI, etc.)
 - Short Note / Summary of purchased items
-${habitContext ? `\nUSER HABIT MEMORY:\n${habitContext}\n(If the extracted store/bill matches Manoj's habits, prioritize his preferred category and payment channel!)\n` : ''}
+${habitContext ? `\nUSER HABIT MEMORY:\n${habitContext}\n(If the extracted store/bill matches the user's habits, prioritize their preferred category and payment channel!)\n` : ''}
 Output strictly valid JSON with this exact schema:
 {
   "merchant": "string",
@@ -147,7 +161,7 @@ Output strictly raw JSON without markdown backticks or extra commentary.`
     }
   } catch (err) {
     if (opts.signal?.aborted) throw err
-    console.warn('AI Receipt Scanner error, evaluating fallback:', err?.message || err)
+    logger.warn('AI Receipt Scanner error, evaluating fallback:', err?.message || err)
     const fallback = localReceiptHeuristicParser(base64Data)
     if (fallback) return fallback
     throw err
@@ -230,7 +244,7 @@ Output strictly raw JSON without markdown backticks or commentary.`
     }
   } catch (err) {
     if (opts.signal?.aborted) throw err
-    console.warn('AI Statement Parser error, evaluating fallback:', err?.message || err)
+    logger.warn('AI Statement Parser error, evaluating fallback:', err?.message || err)
     const fallback = localStatementHeuristicParser(textContent || '')
     if (fallback && fallback.length > 0) return fallback
     throw err
@@ -246,13 +260,17 @@ export const parseStatementWithAi = parseStatementWithGemini
  */
 export async function askFinancialAdvisorAi(userQuestion, financialContext = {}, chatHistory = [], options = {}) {
   const opts = options instanceof AbortSignal ? { signal: options } : (options || {})
+  const displayName = (financialContext?.userName || opts?.userName || 'there').trim() || 'there'
   const qLower = (userQuestion || '').toLowerCase().trim()
   const isFinanceQuery = /\b(finance|expense|spend|spending|spent|income|salary|budget|saving|savings|net worth|wealth|portfolio|mutual fund|sip|debt|loan|emi|tax|regime|goal|investment|xirr|groww|onecard|credit card|transaction|bill|due)\b/i.test(qLower)
   const isTimeOrWeather = /\b(time|date|today|clock|weather|climate|temperature|forecast|rain)\b/i.test(qLower)
 
-  let systemInstruction = `You are Manoj's intelligent Personal AI Assistant & Wealth Copilot (powered by Google Gemini). Answer all questions naturally, accurately, and thoroughly with complete intelligence.`
+  const allowFinancialContext = isAiPrivacyConsentEnabled()
+  let systemInstruction = displayName === 'there'
+    ? `You are an intelligent Personal AI Assistant & Wealth Copilot (powered by Google Gemini). Answer all questions naturally, accurately, and thoroughly with complete intelligence.`
+    : `You are ${displayName}'s intelligent Personal AI Assistant & Wealth Copilot (powered by Google Gemini). Answer all questions naturally, accurately, and thoroughly with complete intelligence.`
 
-  if (isFinanceQuery) {
+  if (isFinanceQuery && allowFinancialContext) {
     const habitContext = buildHabitContextPrompt()
     systemInstruction += `\n\nLIVE USER FINANCIAL TELEMETRY (Reference for financial advice):
 • Monthly Income: ₹${(financialContext.monthIncome || 0).toLocaleString('en-IN')}
@@ -263,11 +281,13 @@ export async function askFinancialAdvisorAi(userQuestion, financialContext = {},
 • Outstanding Debts: ₹${(financialContext.totalDebt || 0).toLocaleString('en-IN')}
 • Tracked Goals: ${financialContext.goalsCount || 0} active milestones
 
-Provide actionable, customized numerical insights for Manoj using this telemetry.`
+Provide actionable, customized numerical insights for ${displayName === 'there' ? 'the user' : displayName} using this telemetry.`
 
     if (habitContext) {
       systemInstruction += `\n\n${habitContext}`
     }
+  } else if (isFinanceQuery && !allowFinancialContext) {
+    systemInstruction += `\n\nNote: User AI privacy mode is enabled; financial telemetry is omitted by request. Answer using general Indian personal-finance guidance only.`
   }
 
   if (isTimeOrWeather) {
@@ -291,13 +311,19 @@ Provide actionable, customized numerical insights for Manoj using this telemetry
     if (opts.signal?.aborted) {
       return '⚠️ Analysis cancelled by user.'
     }
-    console.warn('AI Copilot call error:', err)
+    logger.warn('AI Copilot call error:', err)
+    if (err?.isEdgeUnavailable && typeof opts.onEdgeUnavailable === 'function') {
+      opts.onEdgeUnavailable({
+        status: err.status || null,
+        message: err.message || 'AI Edge Function (ai-gateway) is unavailable.',
+      })
+    }
     // Only fall back to local rule engine if user asked an explicit local command (like simple math or time)
     const local = localAdvisorRuleEngine(userQuestion, financialContext, true)
-    if (local && !local.includes('save your free Gemini API Key')) {
+    if (local && !local.includes('AI gateway') && !local.includes('save your free Gemini API Key')) {
       return local
     }
-    return `⚠️ **AI Service Notice:** ${err.message || 'Unable to connect to the secure AI service.'}\n\nPlease check your internet connection and try again.`
+    return `⚠️ **AI Service Unavailable:** ${err.message || 'Unable to connect to the secure AI gateway.'}\n\nLocal deterministic finance checks still work offline.`
   }
 
   return localAdvisorRuleEngine(userQuestion, financialContext, false)
@@ -338,7 +364,8 @@ function localAdvisorRuleEngine(question, ctx, hasApiKey = false) {
 
   // 3. Greetings & Persona
   if (/^(hi|hello|hey|hola|namaste|good morning|good evening|good afternoon)\b/i.test(q)) {
-    return `👋 **Hello Manoj! I'm your AI Copilot & Personal Assistant.**\n\nI can answer general questions (time, weather, calculations, world facts, coding) and manage your finances (log expenses, check mutual funds & SIPs, optimize credit cards). How can I assist you right now?`
+    const greetName = (ctx?.userName && ctx.userName !== 'there') ? ` ${ctx.userName}` : ''
+    return `👋 **Hello${greetName}! I'm your AI Copilot & Personal Assistant.**\n\nI can answer general questions (time, weather, calculations, world facts, coding) and manage your finances (log expenses, check mutual funds & SIPs, optimize credit cards). How can I assist you right now?`
   }
 
   if (q.includes('who are you') || q.includes('your name') || q.includes('what can you do')) {

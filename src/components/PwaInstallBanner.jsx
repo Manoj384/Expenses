@@ -7,6 +7,7 @@ import {
   Smartphone,
   Sparkles,
 } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
 import {
   requestNotificationPermission,
   isNotificationGranted,
@@ -14,6 +15,7 @@ import {
 } from '../utils/notificationService'
 
 export default function PwaInstallBanner() {
+  const { displayName } = useAuth()
   const [deferredPrompt, setDeferredPrompt] = useState(null)
   const [isInstalled, setIsInstalled] = useState(false)
   const [showBanner, setShowBanner] = useState(true)
@@ -79,7 +81,7 @@ export default function PwaInstallBanner() {
         <div>
           <div className="flex items-center gap-2">
             <h4 className="font-extrabold text-white text-xs">
-              Install Manoj's Finance Hub App
+              Install {displayName && displayName !== 'there' ? `${displayName}'s` : 'Your'} Finance Hub App
             </h4>
             <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/30 text-cyan-300 text-[9px] font-bold">
               PWA

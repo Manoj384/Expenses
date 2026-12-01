@@ -1,3 +1,4 @@
+import { logger } from './logger.js'
 /**
  * Crash-Resilient Offline Storage & Shadow Caching Engine
  */
@@ -12,7 +13,7 @@ export function saveShadowCache(key, data) {
     }
     localStorage.setItem(`${STORAGE_PREFIX}${key}`, JSON.stringify(payload))
   } catch (err) {
-    console.warn(`[ShadowCache] Failed to write cache for ${key}:`, err)
+    logger.warn(`[ShadowCache] Failed to write cache for ${key}:`, err)
   }
 }
 
@@ -23,7 +24,7 @@ export function getShadowCache(key, fallback = null) {
     const parsed = JSON.parse(raw)
     return parsed?.data !== undefined ? parsed.data : fallback
   } catch (err) {
-    console.warn(`[ShadowCache] Failed to read cache for ${key}:`, err)
+    logger.warn(`[ShadowCache] Failed to read cache for ${key}:`, err)
     return fallback
   }
 }
@@ -56,7 +57,7 @@ export function downloadBackupFile(dataObj, filename = 'finance_tracker_backup.j
     URL.revokeObjectURL(url)
     return true
   } catch (err) {
-    console.error('Backup download failed:', err)
+    logger.error('Backup download failed:', err)
     return false
   }
 }

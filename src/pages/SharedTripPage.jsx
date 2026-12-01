@@ -50,6 +50,8 @@ import {
   serializeGroupMetadata,
   syncPendingTripData,
   clearSharedTripCache,
+  getSessionTripPasscode,
+  saveSessionTripPasscode,
 } from '../features/splitwise/api/sharedTripService'
 import { calculateTripBalances } from '../features/splitwise/utils/splitwiseCalculations'
 import {
@@ -89,6 +91,8 @@ export default function SharedTripPage() {
   const [syncStatus, setSyncStatus] = useState('synced') // 'synced' | 'syncing' | 'failed'
   const [hasPendingSync, setHasPendingSync] = useState(false)
   const [showClearCacheModal, setShowClearCacheModal] = useState(false)
+  const [collabPasscode, setCollabPasscode] = useState(() => getSessionTripPasscode(shareToken))
+  const [passcodeInput, setPasscodeInput] = useState('')
 
   // Selected viewer identity (e.g. "I am Rahul")
   const [activeMemberId, setActiveMemberId] = useState(() => {
@@ -891,9 +895,11 @@ export default function SharedTripPage() {
                   {group.name}
                 </h1>
                 <button
+                  type="button"
                   onClick={handleOpenEditTrip}
-                  className="p-1 text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-md"
+                  className="p-1 text-gray-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-md"
                   title="Rename trip"
+                  aria-label="Rename trip"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
@@ -942,6 +948,37 @@ export default function SharedTripPage() {
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto p-4 sm:p-6 space-y-6">
+        {/* Collaborator Passcode Unlock Banner */}
+        {group?.requiresPasscode && !collabPasscode && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!passcodeInput.trim()) return
+              saveSessionTripPasscode(shareToken, passcodeInput.trim())
+              setCollabPasscode(passcodeInput.trim())
+              setPasscodeInput('')
+              flash('Collaborator edit passcode saved for this session.')
+            }}
+            className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200 px-4 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs shadow-xs"
+          >
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span><strong>Collaborator PIN required to sync edits:</strong> Enter the trip passcode shared by the organizer.</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                placeholder="Enter PIN"
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                className="input-field py-1.5 px-3 text-xs w-36"
+              />
+              <button type="submit" className="btn-primary text-xs py-1.5 px-3">
+                Unlock Edits
+              </button>
+            </div>
+          </form>
+        )}
         {/* Pending Sync Sticky Bar */}
         {hasPendingSync && (
           <div className="bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 px-4 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs shadow-xs">
@@ -1210,9 +1247,11 @@ export default function SharedTripPage() {
                       {group.name}
                     </h2>
                     <button
+                      type="button"
                       onClick={handleOpenEditTrip}
-                      className="p-1 text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                      className="p-1 text-gray-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors shrink-0"
                       title="Edit trip name & icon"
+                      aria-label="Edit trip name and icon"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -1731,7 +1770,7 @@ export default function SharedTripPage() {
             <label className="label">Member Name *</label>
             <input
               type="text"
-              placeholder="e.g. Manoj Gowda"
+              placeholder="e.g. Aarav Kumar"
               value={editingMember?.name || ''}
               onChange={(e) => setEditingMember(prev => ({ ...prev, name: e.target.value }))}
               className="input-field text-xs font-semibold"

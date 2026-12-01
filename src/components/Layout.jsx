@@ -1,5 +1,5 @@
-import { useState, useEffect, lazy, Suspense } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
+import { useNavigate } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import BottomNav from './BottomNav'
 import Modal from './Modal'
@@ -9,11 +9,22 @@ import OfflineSyncBanner from './OfflineSyncBanner'
 import NotificationCenter from './NotificationCenter'
 import AlarmRingingModal from './AlarmRingingModal'
 import { useAuth } from '../context/AuthContext'
-import { useTheme } from '../context/ThemeContext'
-import { useDesktopMode } from '../context/DesktopModeContext'
 import { wakeWordService } from '../utils/wakeWordDetector'
 import { backgroundAiWorker } from '../utils/backgroundAiWorker'
-import { Menu, Sparkles, Search, Plus, Sun, Moon, Monitor, Smartphone } from 'lucide-react'
+import {
+  Menu,
+  Search,
+  Plus,
+  ChevronDown,
+  ArrowDownRight,
+  ArrowUpRight,
+  ArrowLeftRight,
+  CreditCard,
+  TrendingUp,
+  Settings,
+  Keyboard,
+  LogOut,
+} from 'lucide-react'
 
 const AdminLockModal = lazy(() => import('./AdminLockModal'))
 const CommandPalette = lazy(() => import('./CommandPalette'))
@@ -25,13 +36,18 @@ const FinancialToolkitModal = lazy(() => import('./FinancialToolkitModal'))
 const BiometricAppLockOverlay = lazy(() => import('./BiometricAppLockOverlay'))
 
 export default function Layout({ children, title, isEmbedded = false }) {
-  const { user } = useAuth()
-  const { isDark, toggleTheme } = useTheme()
-  const { isDesktopSite, toggleDesktopSite } = useDesktopMode()
+  const { user, logout } = useAuth()
   const navigate = useNavigate()
 
+  const quickAddRef = useRef(null)
+  const accountMenuRef = useRef(null)
+
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
+  const [showQuickAddMenu, setShowQuickAddMenu] = useState(false)
+  const [showAccountMenu, setShowAccountMenu] = useState(false)
+  const [quickAddType, setQuickAddType] = useState('expense')
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+  const [showMinimalQuickAdd, setShowMinimalQuickAdd] = useState(false)
   const [showAdminModal, setShowAdminModal] = useState(false)
   const [showBackupModal, setShowBackupModal] = useState(false)
   const [showShortcutsModal, setShowShortcutsModal] = useState(false)
@@ -111,7 +127,10 @@ export default function Layout({ children, title, isEmbedded = false }) {
 
   useEffect(() => {
     if (isEmbedded) return
-    const handleQuickAdd = () => setShowQuickAdd(true)
+    const handleQuickAdd = (e) => {
+      setQuickAddType(e?.detail?.type || 'expense')
+      setShowQuickAdd(true)
+    }
     const handleOpenBackup = () => setShowBackupModal(true)
     const handleOpenAdmin = () => setShowAdminModal(true)
     const handleOpenOnboarding = () => setShowOnboardingModal(true)
@@ -177,106 +196,275 @@ export default function Layout({ children, title, isEmbedded = false }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isEmbedded, navigate])
 
+  useEffect(() => {
+    if (!showQuickAddMenu && !showAccountMenu) return
+    const handleOutside = (e) => {
+      if (quickAddRef.current && !quickAddRef.current.contains(e.target)) {
+        setShowQuickAddMenu(false)
+      }
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target)) {
+        setShowAccountMenu(false)
+      }
+    }
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') {
+        setShowQuickAddMenu(false)
+        setShowAccountMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEscape)
+    }
+  }, [showQuickAddMenu, showAccountMenu])
+
+  const openQuickAddWithType = (type) => {
+    setShowQuickAddMenu(false)
+    setQuickAddType(type)
+    setShowQuickAdd(true)
+  }
+
+  const userInitial = (user?.user_metadata?.display_name || user?.email || 'U')
+    .charAt(0)
+    .toUpperCase()
+
   // Render inline when embedded inside a unified hub page
   if (isEmbedded) {
     return <div className="w-full">{children}</div>
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-150">
+    <div className="flex min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-[#0F172A] dark:text-[#F8FAFC] transition-colors duration-150">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-[#4F46E5] focus:text-white focus:text-xs focus:font-bold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <Sidebar isOpen={isMobileSidebarOpen} onClose={() => setIsMobileSidebarOpen(false)} />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean Cockpit Header Bar — Single Global Quick Add, Search, Theme & AI */}
-        <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 md:px-6 py-3 sticky top-0 z-30 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Compact Fintech Header Bar (~64px) */}
+        <header className="h-16 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 md:px-6 sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-4 flex-shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
+              type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 -ml-1.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="md:hidden p-2 -ml-1 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex-shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center"
               title="Open Navigation Menu"
               aria-label="Open Sidebar Menu"
             >
               <Menu className="h-5 w-5" />
             </button>
 
-            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white truncate">
+            <h1 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50 truncate">
               {title}
             </h1>
             <NetworkStatusIndicator />
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
+            {/* Global Search (Desktop) */}
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('open-command-palette'))}
-              className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs transition-colors"
+              className="hidden md:flex items-center gap-2 px-3 py-1.5 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium transition-colors"
               title="Global Search & Commands (Ctrl+K)"
               aria-label="Global Search"
             >
-              <Search className="h-3.5 w-3.5 text-slate-400" />
-              <span className="hidden lg:inline">Search...</span>
-              <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-semibold bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-md">
-                ⌘K
-              </kbd>
+              <Search className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+              <span className="hidden lg:inline">Search</span>
+              <kbd
+                aria-hidden="true"
+                data-shortcut="⌘K"
+                className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-semibold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md after:content-[attr(data-shortcut)]"
+              />
             </button>
 
-            {/* Single Global Quick Add CTA */}
-            <button
-              type="button"
-              onClick={() => setShowQuickAdd(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold transition-colors shadow-2xs"
-              title="Quick Add Transaction"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Quick Add</span>
-            </button>
+            {/* Single Global Quick Add Action Selector */}
+            <div ref={quickAddRef} className="relative hidden md:block">
+              <button
+                type="button"
+                onClick={() => setShowQuickAddMenu((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={showQuickAddMenu}
+                className="flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold transition-colors"
+                title="Quick Add"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Quick Add</span>
+                <ChevronDown className={`h-3.5 w-3.5 opacity-80 transition-transform ${showQuickAddMenu ? 'rotate-180' : ''}`} />
+              </button>
 
-            <button
-              type="button"
-              onClick={toggleDesktopSite}
-              className={`p-2 rounded-xl border transition-colors ${
-                isDesktopSite
-                  ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
-                  : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
-              }`}
-              title={isDesktopSite ? 'Switch to Mobile view' : 'Switch to Desktop site'}
-              aria-label={isDesktopSite ? 'Switch to Mobile view' : 'Switch to Desktop site'}
-              aria-pressed={isDesktopSite}
-            >
-              {isDesktopSite ? <Smartphone className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-              title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label="Toggle Color Theme"
-            >
-              {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-600" />}
-            </button>
-
-            <Link
-              to="/ai-copilot"
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-semibold transition-colors shadow-2xs"
-              title="Open AI Assistant"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-cyan-200" />
-              <span className="hidden sm:inline">AI</span>
-            </Link>
+              {showQuickAddMenu && (
+                <div
+                  role="menu"
+                  aria-label="Quick Add Options"
+                  className="absolute right-0 mt-2 w-52 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg py-1.5 z-50"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openQuickAddWithType('expense')}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <ArrowDownRight className="h-4 w-4 text-[#DC2626]" />
+                    <span>Add Expense</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openQuickAddWithType('income')}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <ArrowUpRight className="h-4 w-4 text-[#16A34A]" />
+                    <span>Add Income</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openQuickAddWithType('savings')}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <ArrowLeftRight className="h-4 w-4 text-[#4F46E5]" />
+                    <span>Add Transfer</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openQuickAddWithType('debit')}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <CreditCard className="h-4 w-4 text-[#D97706]" />
+                    <span>Add Debit</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowQuickAddMenu(false)
+                      navigate('/investments?tab=portfolio')
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <TrendingUp className="h-4 w-4 text-[#4F46E5]" />
+                    <span>Add Investment</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <NotificationCenter />
+
+            {/* Compact Account Menu (Desktop) */}
+            <div ref={accountMenuRef} className="relative hidden md:block">
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={showAccountMenu}
+                aria-label="Account menu"
+                title={user?.email || 'Account'}
+                className="flex items-center gap-1.5 p-1 pr-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors min-h-[38px]"
+              >
+                <span className="h-7 w-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/70 text-[#4F46E5] dark:text-indigo-300 text-xs font-bold flex items-center justify-center">
+                  {userInitial}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+              </button>
+
+              {showAccountMenu && (
+                <div
+                  role="menu"
+                  aria-label="Account options"
+                  className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg py-1.5 z-50"
+                >
+                  <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Signed in as</p>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate mt-0.5">
+                      {user?.email || 'Account'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowAccountMenu(false)
+                      navigate('/settings')
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowAccountMenu(false)
+                      setShowShortcutsModal(true)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                  >
+                    <Keyboard className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Keyboard Shortcuts (?)</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => {
+                      setShowAccountMenu(false)
+                      try {
+                        await logout()
+                      } catch {}
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#DC2626] dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         <OfflineSyncBanner />
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 md:px-6 py-5 pb-24 md:pb-8">
+        <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 pb-24 md:pb-8 focus:outline-none">
           {children}
         </main>
       </div>
 
       <BottomNav />
+
+      {/* Mobile Floating Minimal Quick-Add "+" Button */}
+      <button
+        type="button"
+        onClick={() => setShowMinimalQuickAdd(true)}
+        aria-label="Quick add expense"
+        title="Quick add expense"
+        className="md:hidden fixed right-4 bottom-20 z-40 h-13 w-13 rounded-full bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-lg shadow-indigo-600/30 flex items-center justify-center transition-transform active:scale-95 min-h-[44px] min-w-[44px]"
+      >
+        <Plus className="h-6 w-6" />
+      </button>
+
+      {/* Mobile Minimal Quick Add Modal */}
+      <Modal
+        isOpen={showMinimalQuickAdd}
+        onClose={() => setShowMinimalQuickAdd(false)}
+        title="Quick Expense"
+      >
+        <TransactionForm
+          minimal
+          onSuccess={() => setShowMinimalQuickAdd(false)}
+          onCancel={() => setShowMinimalQuickAdd(false)}
+        />
+      </Modal>
 
       {/* Single Global Quick Add Slide-Over Drawer */}
       <Modal
@@ -286,6 +474,8 @@ export default function Layout({ children, title, isEmbedded = false }) {
         variant="drawer"
       >
         <TransactionForm
+          key={`quick-add-${quickAddType}-${showQuickAdd}`}
+          initialType={quickAddType}
           onSuccess={() => setShowQuickAdd(false)}
           onCancel={() => setShowQuickAdd(false)}
         />

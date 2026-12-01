@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
+import EmptyState from '../components/EmptyState'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, today } from '../utils/dateUtils'
 import { playClockAlarmSequence } from '../utils/alarmSound'
@@ -627,7 +628,7 @@ export default function Reminders({ isEmbedded = false }) {
               className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
                 viewMode === 'calendar'
                   ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
-                  : 'text-gray-500 dark:text-slate-400 hover:text-gray-900'
+                  : 'text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'
               }`}
             >
               <CalendarIcon className="h-3.5 w-3.5" />
@@ -638,7 +639,7 @@ export default function Reminders({ isEmbedded = false }) {
               className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
                 viewMode === 'agenda'
                   ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
-                  : 'text-gray-500 dark:text-slate-400 hover:text-gray-900'
+                  : 'text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
@@ -906,15 +907,21 @@ export default function Reminders({ isEmbedded = false }) {
 
           {/* Reminders Cards Grid */}
           {filteredReminders.length === 0 ? (
-            <div className="card p-8 text-center text-gray-400">
-              <BellRing className="h-10 w-10 mx-auto text-gray-300 mb-2" />
-              <p className="text-sm font-semibold">No reminders matching your filter.</p>
-              <button
-                onClick={() => handleOpenAddModal()}
-                className="btn-primary text-xs py-1.5 px-3 mt-3 inline-flex items-center gap-1"
-              >
-                <Plus className="h-3.5 w-3.5" /> Create New Reminder
-              </button>
+            <div className="card">
+              <EmptyState
+                icon={BellRing}
+                title="No reminders matching your filter"
+                description="Create a reminder for EMIs, bill renewals, or custom payment alerts."
+                action={
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAddModal()}
+                    className="btn-primary text-xs py-1.5 px-3 inline-flex items-center gap-1"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Create New Reminder
+                  </button>
+                }
+              />
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

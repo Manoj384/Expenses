@@ -900,7 +900,7 @@ test('SEC-23-01', 'Auto-Pilot generates multi-section morning briefing text with
       settlements: []
     }],
     monthlyBudget: 60000,
-    userName: 'Manoj',
+    userName: 'Aarav',
     refDate: new Date(2026, 9, 2)
   }
 
@@ -945,20 +945,21 @@ test('SEC-24-02', 'Voice engine parses hands-free natural language expense loggi
 })
 
 // =============================================================================
-// SECTION 25: HANDS-FREE WAKE WORD DETECTOR ("HEY MANOJ")
+// SECTION 25: HANDS-FREE WAKE WORD DETECTOR ("HEY ASSISTANT")
 // =============================================================================
-console.log('\n▶ [SECTION 25] Alexa-Style Wake Word Detector ("Hey Manoj") & Audio Synthesizer')
+console.log('\n▶ [SECTION 25] Alexa-Style Wake Word Detector ("Hey Assistant") & Audio Synthesizer')
 
-test('SEC-25-01', 'Wake Word detector accurately identifies "Hey Manoj", "OK Manoj", and "Hey Alexa"', () => {
-  expect(isWakeWordPresent('Hey Manoj what is my net worth')).toBe(true)
-  expect(isWakeWordPresent('OK Manoj check bills')).toBe(true)
-  expect(isWakeWordPresent('Hello Manoj log dinner')).toBe(true)
+test('SEC-25-01', 'Wake Word detector accurately identifies "Hey Assistant", "OK Copilot", and "Hey Alexa"', () => {
+  expect(isWakeWordPresent('Hey Assistant what is my net worth')).toBe(true)
+  expect(isWakeWordPresent('OK Copilot check bills')).toBe(true)
+  expect(isWakeWordPresent('Hello Jarvis log dinner')).toBe(true)
   expect(isWakeWordPresent('Hey Alexa how are mutual funds')).toBe(true)
+  expect(isWakeWordPresent('Hey Priya check balance', 'Priya')).toBe(true)
   expect(isWakeWordPresent('Just normal chatting without wake phrase')).toBe(false)
 })
 
 test('SEC-25-02', 'Wake Word extractor cleanly separates command payload from trigger phrase', () => {
-  const extracted = extractCommandAfterWakeWord('Hey Manoj what is my total net worth')
+  const extracted = extractCommandAfterWakeWord('Hey Assistant what is my total net worth')
   expect(extracted).toBe('what is my total net worth')
 })
 

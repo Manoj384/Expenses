@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import Modal from './Modal'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate } from '../utils/dateUtils'
+import { useAuth } from '../context/AuthContext'
+import { fetchDebtRepayments } from '../features/debts/utils/debtRepayments'
 import {
   User,
   Building,
@@ -39,18 +41,31 @@ export default function DebtDetailsModal({
   onDeleteDebt,
   onReopenDebt,
 }) {
+  const { user } = useAuth()
   const [editingRepId, setEditingRepId] = useState(null)
   const [editForm, setEditForm] = useState({ amount: '', notes: '', date: '' })
   const [deleteConfirmRepId, setDeleteConfirmRepId] = useState(null)
   const [confirmDeleteDebt, setConfirmDeleteDebt] = useState(false)
   const [reopenPromptOpen, setReopenPromptOpen] = useState(false)
   const [reopenAmount, setReopenAmount] = useState('')
+  const [repayments, setRepayments] = useState([])
 
   useEffect(() => {
     if (debt?.principal) {
       setReopenAmount(String(debt.principal))
     }
   }, [debt?.principal])
+
+  useEffect(() => {
+    let active = true
+    if (!isOpen || !debt?.id) return undefined
+    fetchDebtRepayments(debt.id, user?.id).then((list) => {
+      if (active) setRepayments(list)
+    })
+    return () => {
+      active = false
+    }
+  }, [isOpen, debt?.id, debt?.outstanding, user?.id])
 
   if (!isOpen || !debt) return null
 
@@ -65,14 +80,6 @@ export default function DebtDetailsModal({
   const progressPct = principal > 0
     ? Math.max(0, Math.min(100, (repaid / principal) * 100))
     : (isCleared ? 100 : 0)
-
-  const repayments = (() => {
-    try {
-      return JSON.parse(localStorage.getItem(`ft_debt_repayments_${debt.id}`) || '[]')
-    } catch {
-      return []
-    }
-  })()
 
   const startEditRep = (rep) => {
     setEditingRepId(rep.id)
@@ -145,7 +152,7 @@ export default function DebtDetailsModal({
           {/* Amount Summary Cards */}
           <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/10">
             <div>
-              <span className="text-[11px] uppercase tracking-wider text-slate-400 block font-semibold">
+              <span className="text-[11px] uppercase tracking-wider text-slate-300 block font-semibold">
                 Original Principal
               </span>
               <p className="text-lg sm:text-xl font-extrabold text-white">
@@ -153,7 +160,7 @@ export default function DebtDetailsModal({
               </p>
             </div>
             <div className="text-right">
-              <span className="text-[11px] uppercase tracking-wider text-slate-400 block font-semibold">
+              <span className="text-[11px] uppercase tracking-wider text-slate-300 block font-semibold">
                 {isLent ? 'Remaining to Receive' : 'Remaining Balance'}
               </span>
               <p className={`text-lg sm:text-xl font-extrabold ${isCleared ? 'text-emerald-400' : 'text-rose-400'}`}>

@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Modal from './Modal'
+import { useAuth } from '../context/AuthContext'
+import { recordTransactionAudit } from '../utils/txAuditLog'
 import {
   Calendar,
   Clock,
@@ -26,9 +28,48 @@ import {
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, formatTime } from '../utils/dateUtils'
 import { hapticLight, hapticMedium, hapticSuccess } from '../utils/haptics'
-import { getTransactionAuditResult } from '../utils/backgroundAiReviewer'
+import {
+  getTransactionAuditResult,
+  markTransactionAuditVerified,
+} from '../utils/backgroundAiReviewer'
 import { getTransactionAuditLogs } from '../utils/txAuditLog'
 import { supabase } from '../lib/supabaseClient'
+
+/**
+ * Finds an existing user category matching a compound AI suggestion
+ * (e.g. "Food & Dining" -> "Food" or "Dining") using exact, substring, and token matching.
+ */
+function findBestCategoryMatch(categories = [], suggestedName = '', txType = 'expense') {
+  if (!Array.isArray(categories) || categories.length === 0 || !suggestedName) return null
+  const normalizedTarget = suggestedName.trim().toLowerCase()
+  const preferredType = txType === 'income' ? 'income' : 'expense'
+
+  const byExact = categories.find((c) => c.name.trim().toLowerCase() === normalizedTarget)
+  if (byExact) return byExact
+
+  const tokens = normalizedTarget
+    .split(/[&\s,/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3)
+
+  const scored = categories
+    .map((c) => {
+      const catLower = (c.name || '').trim().toLowerCase()
+      let score = 0
+      if (catLower.includes(normalizedTarget) || normalizedTarget.includes(catLower)) {
+        score += 10
+      }
+      for (const tok of tokens) {
+        if (catLower.includes(tok) || tok.includes(catLower)) score += 4
+      }
+      if (score > 0 && c.type === preferredType) score += 2
+      return { cat: c, score }
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+
+  return scored[0]?.cat || null
+}
 
 const TYPE_CONFIG = {
   income: {
@@ -75,38 +116,111 @@ export default function TransactionDetailsModal({
   onDelete,
   onPreviewReceipt,
 }) {
+  const { user } = useAuth()
   const [copiedId, setCopiedId] = useState(false)
   const [fixedCategory, setFixedCategory] = useState(null)
+  const [fixError, setFixError] = useState('')
   const [isFixing, setIsFixing] = useState(false)
+
+  useEffect(() => {
+    setFixedCategory(null)
+    setFixError('')
+  }, [transaction?.id])
 
   if (!isOpen || !transaction) return null
 
-  const audit = getTransactionAuditResult(transaction)
-  const auditHistory = getTransactionAuditLogs(transaction.user_id, transaction.id)
+  const effectiveTransaction = fixedCategory
+    ? {
+        ...transaction,
+        categories: { ...(transaction.categories || {}), name: fixedCategory },
+      }
+    : transaction
+  const audit = getTransactionAuditResult(effectiveTransaction)
+  const auditHistory = getTransactionAuditLogs(transaction.user_id || user?.id, transaction.id)
+  const displayedCategory = fixedCategory || transaction.categories?.name || null
 
   const handleApplyAiFix = async (suggestedName) => {
     if (!transaction.id || isFixing) return
-    setIsFixing(true)
-    try {
-      // Find category
-      const { data: cats } = await supabase
-        .from('categories')
-        .select('id, name')
-        .ilike('name', `%${suggestedName}%`)
-        .limit(1)
+    const ownerId = transaction.user_id || user?.id
+    if (!ownerId) {
+      setFixError('Session not found. Please refresh and sign in again.')
+      return
+    }
 
-      if (cats && cats.length > 0) {
-        await supabase
-          .from('transactions')
-          .update({ category_id: cats[0].id })
-          .eq('id', transaction.id)
+    setIsFixing(true)
+    setFixError('')
+    try {
+      const { data: userCats, error: catsErr } = await supabase
+        .from('categories')
+        .select('id, name, type')
+        .eq('user_id', ownerId)
+
+      if (catsErr) throw catsErr
+
+      let targetCat = findBestCategoryMatch(userCats, suggestedName, transaction.type)
+
+      if (!targetCat) {
+        const { data: createdCat, error: createErr } = await supabase
+          .from('categories')
+          .insert({
+            user_id: ownerId,
+            name: suggestedName,
+            type: transaction.type === 'income' ? 'income' : 'expense',
+          })
+          .select('id, name, type')
+          .single()
+        if (createErr) throw createErr
+        targetCat = createdCat
       }
 
-      setFixedCategory(suggestedName)
+      const { data: updatedTx, error: updateErr } = await supabase
+        .from('transactions')
+        .update({ category_id: targetCat.id })
+        .eq('id', transaction.id)
+        .eq('user_id', ownerId)
+        .select('id, category_id')
+        .single()
+
+      if (updateErr || !updatedTx) {
+        throw updateErr || new Error('Transaction update did not persist.')
+      }
+
+      recordTransactionAudit({
+        userId: ownerId,
+        transactionId: transaction.id,
+        action: 'UPDATED',
+        before: {
+          amount: transaction.amount,
+          type: transaction.type,
+          date: transaction.date,
+          note: transaction.note,
+          category_id: transaction.category_id,
+          payment_method_id: transaction.payment_method_id,
+        },
+        after: {
+          amount: transaction.amount,
+          type: transaction.type,
+          date: transaction.date,
+          note: transaction.note,
+          category_id: targetCat.id,
+          payment_method_id: transaction.payment_method_id,
+        },
+      })
+
+      markTransactionAuditVerified(transaction.id, targetCat.id, targetCat.name)
+      setFixedCategory(targetCat.name)
       hapticSuccess()
-      window.dispatchEvent(new CustomEvent('transaction-updated'))
-    } catch {
-      // fallback
+      window.dispatchEvent(
+        new CustomEvent('transaction-updated', {
+          detail: {
+            id: transaction.id,
+            category_id: targetCat.id,
+            category_name: targetCat.name,
+          },
+        })
+      )
+    } catch (err) {
+      setFixError(err?.message || 'Unable to update transaction category. Please try again.')
     } finally {
       setIsFixing(false)
     }
@@ -145,9 +259,9 @@ export default function TransactionDetailsModal({
                 <TypeIcon className="h-3 w-3" />
                 {transaction.type}
               </span>
-              {transaction.categories?.name && (
+              {displayedCategory && (
                 <span className="text-xs font-medium text-gray-500 dark:text-slate-400">
-                  in {transaction.categories.name}
+                  in {displayedCategory}
                 </span>
               )}
             </div>
@@ -195,7 +309,7 @@ export default function TransactionDetailsModal({
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-gray-400 dark:text-slate-500 uppercase">Category</p>
               <p className="font-semibold text-gray-800 dark:text-slate-200 truncate">
-                {transaction.categories?.name || 'Uncategorized'}
+                {displayedCategory || 'Uncategorized'}
               </p>
             </div>
           </div>
@@ -293,19 +407,26 @@ export default function TransactionDetailsModal({
             </p>
 
             {audit.suggestedCategory && !fixedCategory && (
-              <div className="mt-2.5 pt-2 border-t border-amber-200/60 dark:border-amber-800/60 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                  Recommended: <strong className="font-bold">{audit.suggestedCategory}</strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleApplyAiFix(audit.suggestedCategory)}
-                  disabled={isFixing}
-                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-[11px] shadow-xs transition-colors flex items-center gap-1"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span>{isFixing ? 'Updating...' : `Auto-Fix to ${audit.suggestedCategory}`}</span>
-                </button>
+              <div className="mt-2.5 pt-2 border-t border-amber-200/60 dark:border-amber-800/60 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                    Recommended: <strong className="font-bold">{audit.suggestedCategory}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAiFix(audit.suggestedCategory)}
+                    disabled={isFixing}
+                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-[11px] shadow-xs transition-colors flex items-center gap-1"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>{isFixing ? 'Updating...' : `Auto-Fix to ${audit.suggestedCategory}`}</span>
+                  </button>
+                </div>
+                {fixError && (
+                  <p className="text-[11px] font-medium text-red-700 dark:text-rose-300" role="alert">
+                    {fixError}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -344,9 +465,11 @@ export default function TransactionDetailsModal({
             </code>
             {transaction.id && (
               <button
+                type="button"
                 onClick={handleCopyId}
                 className="hover:text-gray-700 dark:hover:text-slate-300 p-1"
                 title="Copy Full Transaction ID"
+                aria-label="Copy Full Transaction ID"
               >
                 {copiedId ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
               </button>
