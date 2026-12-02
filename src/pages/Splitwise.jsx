@@ -1,13 +1,21 @@
+import { lazy, Suspense } from 'react'
 import Layout from '../components/Layout'
 import { CheckCircle2 } from 'lucide-react'
 import { useSplitwiseState } from '../features/splitwise/hooks/useSplitwiseState'
 import SplitwiseSidebar from '../features/splitwise/components/SplitwiseSidebar'
 import SplitwiseHeaderBar from '../features/splitwise/components/SplitwiseHeaderBar'
-import SplitwiseDashboardTab from '../features/splitwise/components/SplitwiseDashboardTab'
-import SplitwiseGroupTab from '../features/splitwise/components/SplitwiseGroupTab'
-import SplitwiseFriendTab from '../features/splitwise/components/SplitwiseFriendTab'
-import SplitwiseActivityAndAllTab from '../features/splitwise/components/SplitwiseActivityAndAllTab'
 import SplitwiseModals from '../features/splitwise/components/SplitwiseModals'
+
+const SplitwiseDashboardTab = lazy(() => import('../features/splitwise/components/SplitwiseDashboardTab'))
+const SplitwiseGroupTab = lazy(() => import('../features/splitwise/components/SplitwiseGroupTab'))
+const SplitwiseFriendTab = lazy(() => import('../features/splitwise/components/SplitwiseFriendTab'))
+const SplitwiseActivityAndAllTab = lazy(() => import('../features/splitwise/components/SplitwiseActivityAndAllTab'))
+
+const tabFallback = (
+  <div className="card p-8 text-center text-xs text-slate-500 dark:text-slate-400 animate-pulse">
+    Loading view...
+  </div>
+)
 
 export default function Splitwise({ isEmbedded = false }) {
   const state = useSplitwiseState()
@@ -33,12 +41,14 @@ export default function Splitwise({ isEmbedded = false }) {
 
         <div className="md:col-span-8 lg:col-span-9 space-y-6">
           <SplitwiseHeaderBar state={state} />
-          {currentView === 'dashboard' && <SplitwiseDashboardTab state={state} />}
-          {currentView === 'group' && activeGroup && <SplitwiseGroupTab state={state} />}
-          {currentView === 'friend' && activeFriend && <SplitwiseFriendTab state={state} />}
-          {(currentView === 'recent_activity' || currentView === 'all_expenses') && (
-            <SplitwiseActivityAndAllTab state={state} />
-          )}
+          <Suspense fallback={tabFallback}>
+            {currentView === 'dashboard' && <SplitwiseDashboardTab state={state} />}
+            {currentView === 'group' && activeGroup && <SplitwiseGroupTab state={state} />}
+            {currentView === 'friend' && activeFriend && <SplitwiseFriendTab state={state} />}
+            {(currentView === 'recent_activity' || currentView === 'all_expenses') && (
+              <SplitwiseActivityAndAllTab state={state} />
+            )}
+          </Suspense>
         </div>
       </div>
 

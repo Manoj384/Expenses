@@ -2,10 +2,11 @@ import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { today, currentTime } from '../utils/dateUtils'
-import { Paperclip, FileText, Image as ImageIcon, X, UploadCloud, Camera, Sparkles, Clock, AlertTriangle } from 'lucide-react'
+import { Paperclip, FileText, Image as ImageIcon, X, UploadCloud, Camera, Sparkles, Clock, AlertTriangle, Mic, MicOff } from 'lucide-react'
 const ReceiptScannerModal = lazy(() => import('./ReceiptScannerModal'))
 import { hapticSuccess } from '../utils/haptics'
 import { guessCategory } from '../utils/statementParser'
+import { parseVoiceExpense } from '../utils/voiceNlpParser'
 import { enqueueOfflineMutation } from '../utils/offlineSyncQueue'
 import { recordTransactionAudit } from '../utils/txAuditLog'
 import { MAX_FINANCE_AMOUNT, transactionSchema, validateWithSchema } from '../utils/formSchemas'
@@ -22,10 +23,12 @@ const TRANSACTION_TYPES = [
   { value: 'debit',   label: 'Debit'   },
 ]
 
-export default function TransactionForm({ onSuccess, onCancel, editData = null, minimal = false, initialType = null }) {
+export default function TransactionForm({ onSuccess, onCancel, editData = null, minimal = false, initialType = null, autoStartVoice = false }) {
   const { user } = useAuth()
   const fileInputRef = useRef(null)
   const submittingRef = useRef(false)
+  const recognitionRef = useRef(null)
+  const pendingVoiceCategoryRef = useRef('')
   const [categories, setCategories] = useState([])
   const [paymentMethods, setPaymentMethods] = useState([])
   const [loadingCats, setLoadingCats] = useState(false)
@@ -34,8 +37,15 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
   const [error, setError] = useState('')
   const [showAiScanner, setShowAiScanner] = useState(false)
   const [duplicateWarning, setDuplicateWarning] = useState(null)
+  const [voiceListening, setVoiceListening] = useState(false)
+  const [voiceInput, setVoiceInput] = useState('')
+  const [voiceFeedback, setVoiceFeedback] = useState('')
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
 
   const initialTime = (() => {
+    if (editData?.tx_time) return editData.tx_time
     if (editData?.time) return editData.time
     if (editData?.created_at) {
       try {
@@ -118,11 +128,12 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
     } catch {}
   }, [form, editData])
 
+  const initialReceipt = editData?.receipt_path || editData?.receipt_url || ''
   const [file, setFile] = useState(null)
-  const [fileName, setFileName] = useState(editData?.receipt_url ? 'Attached Document' : '')
-  const [previewUrl, setPreviewUrl] = useState(editData?.receipt_url ?? '')
+  const [fileName, setFileName] = useState(initialReceipt ? 'Attached Document' : '')
+  const [previewUrl, setPreviewUrl] = useState(initialReceipt)
   const [displayPreviewUrl, setDisplayPreviewUrl] = useState(
-    editData?.receipt_url && !editData.receipt_url.startsWith('receipts://') ? editData.receipt_url : ''
+    initialReceipt && !initialReceipt.startsWith('receipts://') ? initialReceipt : ''
   )
 
   useEffect(() => {
@@ -306,6 +317,147 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
     }
   }
 
+  useEffect(() => {
+    if (!pendingVoiceCategoryRef.current || categories.length === 0) return
+    const target = pendingVoiceCategoryRef.current.toLowerCase()
+    const match = categories.find(
+      (c) => c.name.toLowerCase().includes(target) || target.includes(c.name.toLowerCase())
+    )
+    if (match) {
+      setForm((prev) => ({ ...prev, category_id: match.id }))
+      pendingVoiceCategoryRef.current = ''
+    }
+  }, [categories])
+
+  const autoStartedVoiceRef = useRef(false)
+
+  useEffect(() => {
+    if (autoStartVoice && !editData && !autoStartedVoiceRef.current) {
+      autoStartedVoiceRef.current = true
+      const timer = setTimeout(() => {
+        handleToggleVoiceInput()
+      }, 180)
+      return () => clearTimeout(timer)
+    }
+    return undefined
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartVoice, editData])
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort?.()
+      } catch {}
+    }
+  }, [])
+
+  const applyVoiceTranscript = (rawTranscript) => {
+    const cleanText = String(rawTranscript || '').trim()
+    if (!cleanText) return
+    const parsed = parseVoiceExpense(cleanText, { quickAddMode: true })
+    if (!parsed) {
+      setVoiceFeedback('Could not detect an amount. Try saying e.g. "Spent 450 on petrol via GPay".')
+      return
+    }
+
+    const nextType = parsed.type || 'expense'
+    let matchedCatId = ''
+    if (nextType === form.type && parsed.category && categories.length > 0) {
+      const targetCat = parsed.category.toLowerCase()
+      const catMatch = categories.find(
+        (c) => c.name.toLowerCase().includes(targetCat) || targetCat.includes(c.name.toLowerCase())
+      )
+      if (catMatch) matchedCatId = catMatch.id
+      pendingVoiceCategoryRef.current = ''
+    } else if (parsed.category) {
+      pendingVoiceCategoryRef.current = parsed.category
+    }
+
+    let matchedPm = null
+    if (paymentMethods.length > 0) {
+      const lowerRaw = cleanText.toLowerCase()
+      matchedPm = paymentMethods.find((pm) => lowerRaw.includes(pm.name.toLowerCase()))
+      if (!matchedPm && parsed.paymentMethod) {
+        const lowerMethod = parsed.paymentMethod.toLowerCase()
+        matchedPm = paymentMethods.find(
+          (pm) =>
+            pm.name.toLowerCase().includes(lowerMethod) ||
+            lowerMethod.includes(pm.name.toLowerCase()) ||
+            pm.type.toLowerCase() === lowerMethod
+        )
+      }
+    }
+
+    setError('')
+    setForm((prev) => ({
+      ...prev,
+      type: nextType,
+      amount: String(parsed.amount),
+      date: parsed.date || prev.date,
+      note: parsed.description || prev.note,
+      category_id: matchedCatId || (nextType === prev.type ? prev.category_id : ''),
+      payment_method_id: matchedPm ? matchedPm.id : prev.payment_method_id,
+    }))
+    hapticSuccess()
+    setVoiceFeedback(
+      `Filled ₹${parsed.amount} (${nextType}${parsed.category ? ` · ${parsed.category}` : ''}${matchedPm ? ` · ${matchedPm.name}` : ''}). Review and save!`
+    )
+  }
+
+  const handleToggleVoiceInput = () => {
+    if (!speechSupported) {
+      setVoiceFeedback('Live microphone dictation is unavailable in this browser. Type a quick phrase below instead.')
+      return
+    }
+
+    if (voiceListening) {
+      try {
+        recognitionRef.current?.stop?.()
+      } catch {}
+      setVoiceListening(false)
+      return
+    }
+
+    try {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+      const recognition = new SpeechRecognition()
+      recognition.continuous = false
+      recognition.interimResults = false
+      recognition.lang = 'en-IN'
+
+      recognition.onstart = () => {
+        setVoiceListening(true)
+        setVoiceFeedback('Listening... Speak naturally, e.g. "Spent 450 on petrol via GPay"')
+      }
+
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || ''
+        setVoiceListening(false)
+        setVoiceInput(transcript)
+        applyVoiceTranscript(transcript)
+      }
+
+      recognition.onerror = (event) => {
+        setVoiceListening(false)
+        if (event?.error === 'not-allowed') {
+          setVoiceFeedback('Microphone access blocked. Allow mic permission or type your phrase below.')
+        } else {
+          setVoiceFeedback('Could not hear clearly. Try again or type your phrase below.')
+        }
+      }
+
+      recognition.onend = () => {
+        setVoiceListening(false)
+      }
+
+      recognitionRef.current = recognition
+      recognition.start()
+    } catch {
+      setVoiceListening(false)
+      setVoiceFeedback('Unable to start microphone. Type a quick phrase below to auto-fill.')
+    }
+  }
+
   const handleRemoveFile = () => {
     setFile(null)
     setFileName('')
@@ -430,6 +582,9 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
         }
       }
 
+      const persistedReceiptPath =
+        finalReceiptUrl && !finalReceiptUrl.startsWith('data:') ? finalReceiptUrl : null
+
       const fullPayload = {
         user_id:           user.id,
         type:              form.type,
@@ -437,7 +592,8 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
         category_id:       form.category_id || null,
         payment_method_id: form.payment_method_id || null,
         note:              form.note.trim() || null,
-        receipt_url:       finalReceiptUrl || null,
+        tx_time:           finalTime,
+        receipt_path:      persistedReceiptPath,
         date:              form.date,
         created_at:        combinedDateTime,
       }
@@ -599,6 +755,62 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
       {error && (
         <div className="bg-red-50 dark:bg-rose-950/40 border border-red-200 dark:border-rose-800 text-red-700 dark:text-rose-300 text-xs px-4 py-3 rounded-xl font-medium" role="alert">
           {error}
+        </div>
+      )}
+
+      {/* Voice AI Quick Fill */}
+      {!editData && (
+        <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/50 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Voice AI Quick Fill</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleVoiceInput}
+              aria-label={voiceListening ? 'Stop voice input' : 'Speak to add transaction'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                voiceListening
+                  ? 'bg-rose-600 text-white animate-pulse shadow-sm'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+              }`}
+            >
+              {voiceListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+              <span>{voiceListening ? 'Listening...' : 'Speak'}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={voiceInput}
+              onChange={(e) => setVoiceInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  applyVoiceTranscript(voiceInput)
+                }
+              }}
+              aria-label="Voice transcript or natural phrase"
+              placeholder='Or type e.g. "Spent 450 on petrol via GPay"'
+              className="input-field text-xs py-1.5 px-2.5 flex-1 bg-white dark:bg-slate-900"
+            />
+            <button
+              type="button"
+              onClick={() => applyVoiceTranscript(voiceInput)}
+              disabled={!voiceInput.trim()}
+              className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-50 dark:hover:bg-slate-700 disabled:opacity-50"
+            >
+              Auto-Fill
+            </button>
+          </div>
+
+          {voiceFeedback && (
+            <p className="text-[11px] font-medium text-indigo-800 dark:text-indigo-300" role="status">
+              {voiceFeedback}
+            </p>
+          )}
         </div>
       )}
 

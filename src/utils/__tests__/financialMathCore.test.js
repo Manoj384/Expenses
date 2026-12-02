@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  calculateDebtSummary,
   calculateOperatingSummary,
   calculateTrueNetWorth,
   classifyTransactionType,
@@ -109,5 +110,18 @@ describe('financialMathCore', () => {
     expect(classifyTransactionType(uncategorizedTransfer, categories)).toBe('CAPITAL_TRANSFER')
     expect(summary.operatingExpenses).toBe(1000)
     expect(summary.capitalTransfers).toBe(2000)
+  })
+
+  it('excludes money lent and cleared loans from borrowed outstanding debt', () => {
+    const summary = calculateDebtSummary([
+      { id: 'd-borrowed', outstanding: 41000, debt_type: 'personal', status: 'active' },
+      { id: 'd-lent', outstanding: 250000, debt_type: 'lent', status: 'active' },
+      { id: 'd-cleared', outstanding: 15000, debt_type: 'bank', status: 'cleared' },
+    ])
+
+    expect(summary.totalBorrowed).toBe(41000)
+    expect(summary.totalLent).toBe(250000)
+    expect(summary.activeBorrowings).toHaveLength(1)
+    expect(summary.activeReceivables).toHaveLength(1)
   })
 })

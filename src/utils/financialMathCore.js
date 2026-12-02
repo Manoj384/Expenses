@@ -140,3 +140,35 @@ export function classifyTransactionType(tx, categories = []) {
   const catMap = new Map((categories || []).map((c) => [c.id, c]))
   return classifyTransactionWithMap(tx, catMap)
 }
+
+/**
+ * Partitions debt records into actual borrowed liabilities (`debt_type !== 'lent'`)
+ * vs money lent / receivables (`debt_type === 'lent'`), excluding cleared/settled items.
+ */
+export function calculateDebtSummary(debts = []) {
+  let totalBorrowed = 0
+  let totalLent = 0
+  const activeBorrowings = []
+  const activeReceivables = []
+
+  for (const d of debts || []) {
+    const outstanding = Number(d?.outstanding || 0)
+    if (!(outstanding > 0)) continue
+    const status = String(d?.status || 'active').toLowerCase()
+    if (status === 'cleared' || status === 'paid') continue
+    if (String(d?.debt_type || 'personal').toLowerCase() === 'lent') {
+      totalLent += outstanding
+      activeReceivables.push(d)
+    } else {
+      totalBorrowed += outstanding
+      activeBorrowings.push(d)
+    }
+  }
+
+  return {
+    totalBorrowed,
+    totalLent,
+    activeBorrowings,
+    activeReceivables,
+  }
+}

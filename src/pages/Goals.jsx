@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
@@ -12,7 +11,15 @@ import { formatDate, formatTime, formatDateTime, today, currentTime } from '../u
 import { fireMilestoneConfetti } from '../utils/confetti'
 import { MAX_FINANCE_AMOUNT, createGoalSchema, goalContributionSchema, validateWithSchema } from '../utils/formSchemas'
 import { fetchGoalMetadataMap, upsertGoalMetadata } from '../features/goals/utils/goalMetadataSync'
-import { fetchGoalsWorkspaceData, saveGoalRecord, updateGoalCurrentAmount, deleteGoalRecord } from '../features/goals/api/goalRepository'
+import {
+  fetchGoalsWorkspaceData,
+  saveGoalRecord,
+  updateGoalCurrentAmount,
+  deleteGoalRecord,
+  insertGoalContributionTransaction,
+  updateGoalContributionTransaction,
+  deleteGoalContributionTransaction,
+} from '../features/goals/api/goalRepository'
 import {
   Target,
   Plus,
@@ -457,13 +464,13 @@ export default function Goals({ isEmbedded = false }) {
         // Update transaction in Supabase if UUID
         if (user && isUuid(editContributionTarget.id)) {
           try {
-            await supabase.from('transactions').update({
+            await updateGoalContributionTransaction(editContributionTarget.id, {
               amount: amt,
               payment_method_id: contributeForm.payment_method_id || null,
               note: `🎯 Goal: ${activeGoal.name}${contributeForm.notes ? ` - ${contributeForm.notes.trim()}` : ''}`,
               date: contributeForm.date,
               created_at: combinedDateTime,
-            }).eq('id', editContributionTarget.id)
+            })
           } catch {}
         }
 
@@ -485,7 +492,7 @@ export default function Goals({ isEmbedded = false }) {
               date: contributeForm.date,
               created_at: combinedDateTime,
             }
-            await supabase.from('transactions').insert(txPayload)
+            await insertGoalContributionTransaction(txPayload)
           } catch {}
         }
 
@@ -570,7 +577,7 @@ export default function Goals({ isEmbedded = false }) {
 
       if (user && isUuid(contribution.id)) {
         try {
-          await supabase.from('transactions').delete().eq('id', contribution.id)
+          await deleteGoalContributionTransaction(contribution.id)
         } catch {}
       }
 

@@ -1,17 +1,22 @@
 import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import { SkeletonTable } from '../components/SkeletonLoader'
 import EmptyState from '../components/EmptyState'
 import ConfirmDialog from '../components/ConfirmDialog'
-import ChartTooltip from '../components/ChartTooltip'
 import ToolsMenu from '../components/ToolsMenu'
 import { formatCurrency } from '../utils/formatCurrency'
 import { searchMutualFunds, getLatestNav, refreshFundNavs, enrichFundsWithCachedNavs, resolveSchemeCode, checkAndInvalidateMfCache, MF_STATEMENT_VERSION } from '../utils/mfApi'
 import { parseGrowwCsv, parseGrowwExcel } from '../utils/growwParser'
-import GrowwPortfolioGrowthChart from '../components/GrowwPortfolioGrowthChart'
+import {
+  fetchUserMutualFunds,
+  updateMutualFundNavSnapshot,
+  saveMutualFundHolding,
+  deleteMutualFundHolding,
+  replaceUserMutualFundHoldings,
+} from '../features/mutualFunds/api/mutualFundRepository'
+const MutualFundCharts = lazy(() => import('../features/mutualFunds/components/MutualFundCharts'))
 const PortfolioHealthModal = lazy(() => import('../components/PortfolioHealthModal'))
 const CapitalGainsModal = lazy(() => import('../components/CapitalGainsModal'))
 const XirrStepUpModal = lazy(() => import('../components/XirrStepUpModal'))
@@ -42,13 +47,7 @@ import {
   ArrowLeftRight,
   Scale,
 } from 'lucide-react'
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend
-} from 'recharts'
-
 import { logger } from '../utils/logger.js'
-const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316', '#6366f1']
 
 // Prepare holdings payload guaranteeing unique scheme names per user for Supabase
 export function prepareHoldingsForSupabase(holdings, userId) {
@@ -240,13 +239,7 @@ export default function MutualFunds({ isEmbedded = false }) {
     setError('')
     setLoading(true)
     try {
-      const { data, error: fetchErr } = await supabase
-        .from('mutual_funds')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('current_value', { ascending: false })
-
-      if (fetchErr) throw fetchErr
+      const data = await fetchUserMutualFunds(user.id)
 
       // Clean scheme names from Supabase (stripping "(Folio ...)" discriminator suffix)
       const baseList = (data || []).map((f) => ({
@@ -318,12 +311,7 @@ export default function MutualFunds({ isEmbedded = false }) {
             current_value: f.current_value,
             last_updated: new Date().toISOString(),
           }
-          if (f.id && !String(f.id).startsWith('groww_')) {
-            return supabase.from('mutual_funds').update(payload).eq('id', f.id)
-          } else if (f.folio_number) {
-            return supabase.from('mutual_funds').update(payload).eq('user_id', user.id).eq('folio_number', f.folio_number)
-          }
-          return null
+          return updateMutualFundNavSnapshot(user.id, f, payload)
         }).filter(Boolean)
         await Promise.allSettled(updatePromises)
       }
@@ -509,15 +497,8 @@ export default function MutualFunds({ isEmbedded = false }) {
 
       const payload = buildFundPayload(form, user.id, liveNav, currentVal)
 
-      if (editTarget?.id) {
-        const { error: updErr } = await supabase.from('mutual_funds').update(payload).eq('id', editTarget.id)
-        if (updErr) throw updErr
-        flash('Mutual Fund updated successfully.')
-      } else {
-        const { error: insErr } = await supabase.from('mutual_funds').insert(payload)
-        if (insErr) throw insErr
-        flash('Mutual Fund added to portfolio!')
-      }
+      await saveMutualFundHolding({ editId: editTarget?.id, payload })
+      flash(editTarget?.id ? 'Mutual Fund updated successfully.' : 'Mutual Fund added to portfolio!')
 
       setShowAddModal(false)
       setEditTarget(null)
@@ -565,8 +546,7 @@ export default function MutualFunds({ isEmbedded = false }) {
     setDeleting(true)
     try {
       if (deleteTarget?.id) {
-        const { error: delErr } = await supabase.from('mutual_funds').delete().eq('id', deleteTarget.id)
-        if (delErr) throw delErr
+        await deleteMutualFundHolding(deleteTarget.id)
       }
       setFunds((prev) => prev.filter((f) => f.id !== deleteTarget.id))
       setDeleteTarget(null)
@@ -642,16 +622,8 @@ export default function MutualFunds({ isEmbedded = false }) {
       setFunds(enriched)
 
       if (user) {
-        await supabase.from('mutual_funds').delete().eq('user_id', user.id)
-
         const payload = prepareHoldingsForSupabase(enriched, user.id)
-        const { error: insErr } = await supabase.from('mutual_funds').insert(payload)
-        if (insErr) {
-          logger.warn('Batch insert error, falling back to sequential insert:', insErr)
-          for (const item of payload) {
-            await supabase.from('mutual_funds').insert(item).catch(() => {})
-          }
-        }
+        await replaceUserMutualFundHoldings(user.id, payload)
       }
 
       window.dispatchEvent(new CustomEvent('mutual-funds-updated'))
@@ -826,55 +798,13 @@ export default function MutualFunds({ isEmbedded = false }) {
         </div>
       </div>
 
-      {/* Groww-Style 1-Year & Historical Investment Growth Timeline */}
-      <GrowwPortfolioGrowthChart funds={rawFunds} />
-
-      {/* Visual Analytics Graphs */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        {/* Fund Allocation Pie Chart */}
-        <div className="card">
-          <h3 className="font-semibold text-gray-900 dark:text-white text-sm mb-4">Mutual Fund Portfolio Allocation</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={allocationData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={55}
-                  outerRadius={85}
-                  paddingAngle={3}
-                  dataKey="value"
-                >
-                  {allocationData.map((_, i) => (
-                    <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
-                  ))}
-                </Pie>
-                <Tooltip content={<ChartTooltip />} />
-                <Legend wrapperStyle={{ fontSize: '11px' }} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Invested vs Market Value Comparison */}
-        <div className="card">
-          <h3 className="font-semibold text-gray-900 dark:text-white text-sm mb-4">Invested vs Current Market Value (by Fund)</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={comparisonBarData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" strokeOpacity={0.2} />
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}K`} tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip content={<ChartTooltip />} />
-                <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="Invested" fill="#94a3b8" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Current" fill="#10b981" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+      <Suspense fallback={<div className="h-64 mb-6 rounded-2xl bg-slate-100 dark:bg-slate-800/50 animate-pulse" />}>
+        <MutualFundCharts
+          rawFunds={rawFunds}
+          allocationData={allocationData}
+          comparisonBarData={comparisonBarData}
+        />
+      </Suspense>
 
       {/* Holdings List */}
       <div className="card">

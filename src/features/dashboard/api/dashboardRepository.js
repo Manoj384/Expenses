@@ -34,7 +34,7 @@ export async function fetchDashboardWorkspaceData(userId) {
 
     supabase
       .from('debts')
-      .select('id, name, outstanding, emi, due_day, target_date, status')
+      .select('id, name, outstanding, emi, due_day, target_date, status, debt_type')
       .eq('user_id', userId),
 
     supabase

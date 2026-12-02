@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   Users,
@@ -36,9 +36,9 @@ import {
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
-import ReceiptScannerModal from '../components/ReceiptScannerModal'
-import ReceiptPreviewModal from '../components/ReceiptPreviewModal'
-import SplitwisePrintableSummaryModal from '../components/SplitwisePrintableSummaryModal'
+const ReceiptScannerModal = lazy(() => import('../components/ReceiptScannerModal'))
+const ReceiptPreviewModal = lazy(() => import('../components/ReceiptPreviewModal'))
+const SplitwisePrintableSummaryModal = lazy(() => import('../components/SplitwisePrintableSummaryModal'))
 import LoadingSpinner from '../components/LoadingSpinner'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, today } from '../utils/dateUtils'
@@ -1750,11 +1750,15 @@ export default function SharedTripPage() {
       </Modal>
 
       {/* 2. PRINTABLE SUMMARY MODAL (PDF LAYOUT) */}
-      <SplitwisePrintableSummaryModal
-        isOpen={showPrintableSummaryModal}
-        onClose={() => setShowPrintableSummaryModal(false)}
-        group={group}
-      />
+      <Suspense fallback={null}>
+        {showPrintableSummaryModal && (
+          <SplitwisePrintableSummaryModal
+            isOpen={showPrintableSummaryModal}
+            onClose={() => setShowPrintableSummaryModal(false)}
+            group={group}
+          />
+        )}
+      </Suspense>
 
       {/* 3. EDIT MEMBER MODAL */}
       <Modal
@@ -2186,19 +2190,27 @@ export default function SharedTripPage() {
       </Modal>
 
       {/* 7. AI RECEIPT SCANNER MODAL */}
-      <ReceiptScannerModal
-        isOpen={showAiScannerModal}
-        onClose={() => setShowAiScannerModal(false)}
-        onApplyExtracted={handleApplyAiScan}
-      />
+      <Suspense fallback={null}>
+        {showAiScannerModal && (
+          <ReceiptScannerModal
+            isOpen={showAiScannerModal}
+            onClose={() => setShowAiScannerModal(false)}
+            onApplyExtracted={handleApplyAiScan}
+          />
+        )}
+      </Suspense>
 
       {/* 8. RECEIPT PREVIEW MODAL */}
-      <ReceiptPreviewModal
-        isOpen={Boolean(previewReceiptUrl)}
-        onClose={() => setPreviewReceiptUrl('')}
-        receiptUrl={previewReceiptUrl}
-        title="Trip Bill Receipt"
-      />
+      <Suspense fallback={null}>
+        {Boolean(previewReceiptUrl) && (
+          <ReceiptPreviewModal
+            isOpen={Boolean(previewReceiptUrl)}
+            onClose={() => setPreviewReceiptUrl('')}
+            receiptUrl={previewReceiptUrl}
+            title="Trip Bill Receipt"
+          />
+        )}
+      </Suspense>
 
       {/* 9. DELETE EXPENSE CONFIRM DIALOG */}
       <ConfirmDialog

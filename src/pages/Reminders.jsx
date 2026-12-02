@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import { fetchReminderFilterOptions, postReminderTransaction } from '../features/reminders/api/remindersRepository'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -215,16 +215,10 @@ export default function Reminders({ isEmbedded = false }) {
   // Load user categories & payment methods to allow 1-click transaction posting
   useEffect(() => {
     if (!user) return
-    supabase
-      .from('categories')
-      .select('id, name, type')
-      .eq('user_id', user.id)
-      .then(({ data }) => setCategories(data || []))
-    supabase
-      .from('payment_methods')
-      .select('id, name')
-      .eq('user_id', user.id)
-      .then(({ data }) => setPaymentMethods(data || []))
+    fetchReminderFilterOptions(user.id).then(({ categories: cats, paymentMethods: methods }) => {
+      setCategories(cats)
+      setPaymentMethods(methods)
+    })
   }, [user])
 
   // Listen for global snooze & completed events from AlarmRingingModal
@@ -477,8 +471,7 @@ export default function Reminders({ isEmbedded = false }) {
         date: postTxForm.date || todayStr,
       }
 
-      const { error: insErr } = await supabase.from('transactions').insert(payload)
-      if (insErr) throw insErr
+      await postReminderTransaction(payload)
 
       const shouldAdvance = postTxForm.advanceRecurrence && postTxModalTarget.recurrence && postTxModalTarget.recurrence !== 'none'
       setReminders((prev) =>

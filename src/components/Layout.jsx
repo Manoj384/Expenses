@@ -24,6 +24,7 @@ import {
   Settings,
   Keyboard,
   LogOut,
+  Mic,
 } from 'lucide-react'
 
 const AdminLockModal = lazy(() => import('./AdminLockModal'))
@@ -46,6 +47,7 @@ export default function Layout({ children, title, isEmbedded = false }) {
   const [showQuickAddMenu, setShowQuickAddMenu] = useState(false)
   const [showAccountMenu, setShowAccountMenu] = useState(false)
   const [quickAddType, setQuickAddType] = useState('expense')
+  const [quickAddAutoVoice, setQuickAddAutoVoice] = useState(false)
   const [showQuickAdd, setShowQuickAdd] = useState(false)
   const [showMinimalQuickAdd, setShowMinimalQuickAdd] = useState(false)
   const [showAdminModal, setShowAdminModal] = useState(false)
@@ -129,6 +131,7 @@ export default function Layout({ children, title, isEmbedded = false }) {
     if (isEmbedded) return
     const handleQuickAdd = (e) => {
       setQuickAddType(e?.detail?.type || 'expense')
+      setQuickAddAutoVoice(Boolean(e?.detail?.autoStartVoice))
       setShowQuickAdd(true)
     }
     const handleOpenBackup = () => setShowBackupModal(true)
@@ -220,9 +223,10 @@ export default function Layout({ children, title, isEmbedded = false }) {
     }
   }, [showQuickAddMenu, showAccountMenu])
 
-  const openQuickAddWithType = (type) => {
+  const openQuickAddWithType = (type, autoVoice = false) => {
     setShowQuickAddMenu(false)
     setQuickAddType(type)
+    setQuickAddAutoVoice(autoVoice)
     setShowQuickAdd(true)
   }
 
@@ -302,8 +306,18 @@ export default function Layout({ children, title, isEmbedded = false }) {
                 <div
                   role="menu"
                   aria-label="Quick Add Options"
-                  className="absolute right-0 mt-2 w-52 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg py-1.5 z-50"
+                  className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg py-1.5 z-50"
                 >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openQuickAddWithType('expense', true)}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 transition-colors"
+                  >
+                    <Mic className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Voice AI Entry (Speak)</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                   <button
                     type="button"
                     role="menuitem"
@@ -453,14 +467,15 @@ export default function Layout({ children, title, isEmbedded = false }) {
         <Plus className="h-6 w-6" />
       </button>
 
-      {/* Mobile Minimal Quick Add Modal */}
+      {/* Mobile Quick Add Modal (full desktop form fields) */}
       <Modal
         isOpen={showMinimalQuickAdd}
         onClose={() => setShowMinimalQuickAdd(false)}
         title="Quick Expense"
       >
         <TransactionForm
-          minimal
+          key={`mobile-quick-add-${showMinimalQuickAdd}`}
+          initialType="expense"
           onSuccess={() => setShowMinimalQuickAdd(false)}
           onCancel={() => setShowMinimalQuickAdd(false)}
         />
@@ -469,15 +484,25 @@ export default function Layout({ children, title, isEmbedded = false }) {
       {/* Single Global Quick Add Slide-Over Drawer */}
       <Modal
         isOpen={showQuickAdd}
-        onClose={() => setShowQuickAdd(false)}
+        onClose={() => {
+          setShowQuickAdd(false)
+          setQuickAddAutoVoice(false)
+        }}
         title="Quick Add Transaction"
         variant="drawer"
       >
         <TransactionForm
-          key={`quick-add-${quickAddType}-${showQuickAdd}`}
+          key={`quick-add-${quickAddType}-${quickAddAutoVoice}-${showQuickAdd}`}
           initialType={quickAddType}
-          onSuccess={() => setShowQuickAdd(false)}
-          onCancel={() => setShowQuickAdd(false)}
+          autoStartVoice={quickAddAutoVoice}
+          onSuccess={() => {
+            setShowQuickAdd(false)
+            setQuickAddAutoVoice(false)
+          }}
+          onCancel={() => {
+            setShowQuickAdd(false)
+            setQuickAddAutoVoice(false)
+          }}
         />
       </Modal>
 

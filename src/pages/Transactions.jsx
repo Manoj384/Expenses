@@ -27,6 +27,15 @@ const MerchantAnalyticsModal = lazy(() => import('../components/MerchantAnalytic
 const AuditLogModal = lazy(() => import('../components/AuditLogModal'))
 import { retryFetch } from '../utils/retryFetch'
 import {
+  bulkDeleteTransactionsByIds,
+  bulkInsertTransactions,
+  deleteTransaction,
+  fetchDuplicateCandidateTransactions,
+  fetchTransactionFilters,
+  fetchTransactionsPage,
+  restoreDeletedTransaction,
+} from '../services/transactionService'
+import {
   Plus,
   X,
   Tag,
@@ -115,12 +124,9 @@ export default function Transactions({ initialTab = 'ledger' }) {
 
   const fetchFiltersData = useCallback(async () => {
     if (!user) return
-    const [catsRes, pmRes] = await Promise.all([
-      supabase.from('categories').select('id, name, type').eq('user_id', user.id).order('name'),
-      supabase.from('payment_methods').select('id, name, type').eq('user_id', user.id).order('name'),
-    ])
-    setCategories(catsRes.data || [])
-    setPaymentMethods(pmRes.data || [])
+    const { categories: loadedCats, paymentMethods: loadedMethods } = await fetchTransactionFilters(user.id)
+    setCategories(loadedCats)
+    setPaymentMethods(loadedMethods)
   }, [user])
 
   const fetchTransactions = useCallback(async () => {
@@ -128,61 +134,18 @@ export default function Transactions({ initialTab = 'ledger' }) {
     setLoading(true)
     setError('')
     try {
-      const from = (page - 1) * PAGE_SIZE
-      const to = from + PAGE_SIZE - 1
-
-      let q = supabase
-        .from('transactions')
-        .select('*, categories(name), payment_methods(id, name, type)', { count: 'exact' })
-        .eq('user_id', user.id)
-
-      if (sortBy === 'date_asc') {
-        q = q.order('date', { ascending: true }).order('created_at', { ascending: true })
-      } else if (sortBy === 'amount_desc') {
-        q = q.order('amount', { ascending: false }).order('date', { ascending: false })
-      } else if (sortBy === 'amount_asc') {
-        q = q.order('amount', { ascending: true }).order('date', { ascending: false })
-      } else {
-        q = q.order('date', { ascending: false }).order('created_at', { ascending: false })
-      }
-
-      q = q.range(from, to)
-
-      if (filters.type) {
-        if (filters.type === 'savings') {
-          q = q.or('type.eq.savings,note.ilike.%[Savings]%')
-        } else {
-          q = q.eq('type', filters.type)
-        }
-      }
-      if (filters.category_id) q = q.eq('category_id', filters.category_id)
-      if (filters.payment_method_id) q = q.eq('payment_method_id', filters.payment_method_id)
-      if (filters.start_date) q = q.gte('date', filters.start_date)
-      if (filters.end_date) q = q.lte('date', filters.end_date)
-
-      const trimmed = searchQuery.trim()
-      if (trimmed) {
-        const numericVal = Number(trimmed)
-        if (Number.isFinite(numericVal) && /^\d+(\.\d+)?$/.test(trimmed)) {
-          q = q.or(`amount.eq.${numericVal},note.ilike.%${trimmed}%`)
-        } else {
-          q = q.ilike('note', `%${trimmed}%`)
-        }
-      }
-
-      const { data, error: fetchErr, count } = await retryFetch(() => q)
-      if (fetchErr) throw fetchErr
-
-      const normalizedData = (data || []).map((t) => {
-        const isSavings =
-          t.type === 'savings' ||
-          t.note?.startsWith('[Savings]') ||
-          (typeof localStorage !== 'undefined' && localStorage.getItem(`ft_tx_type_${t.id}`) === 'savings')
-        return isSavings ? { ...t, type: 'savings' } : t
-      })
-
+      const { data: normalizedData, totalCount: count } = await retryFetch(() =>
+        fetchTransactionsPage({
+          userId: user.id,
+          filters,
+          searchQuery,
+          sortBy,
+          page,
+          pageSize: PAGE_SIZE,
+        })
+      )
       setTransactions(normalizedData)
-      setTotalCount(count || 0)
+      setTotalCount(count)
     } catch (err) {
       setError(
         err?.message
@@ -230,28 +193,21 @@ export default function Transactions({ initialTab = 'ledger' }) {
   const handleDelete = async (transaction) => {
     if (!transaction || !user) return
     try {
-      const { error: delErr } = await supabase
-        .from('transactions')
-        .delete()
-        .eq('id', transaction.id)
-        .eq('user_id', user.id)
-      if (delErr) throw delErr
+      await deleteTransaction(transaction.id)
       setTransactions((prev) => prev.filter((t) => t.id !== transaction.id))
       window.dispatchEvent(new CustomEvent('transaction-updated'))
 
       toast.action('Transaction deleted.', 'Undo', async () => {
-        const { id, created_at, categories: _cat, payment_methods: _pm, ...restoredTransaction } = transaction
-        const { data, error: restoreErr } = await supabase
-          .from('transactions')
-          .insert({ ...restoredTransaction, user_id: user.id })
-          .select('*, categories(name), payment_methods(id, name, type)')
-          .single()
-        if (restoreErr) {
+        try {
+          const { id, created_at, categories: _cat, payment_methods: _pm, ...restoredTransaction } = transaction
+          const rows = await restoreDeletedTransaction(user.id, restoredTransaction)
+          if (rows[0]) {
+            setTransactions((prev) => [rows[0], ...prev])
+          }
+          toast.success('Transaction restored.')
+        } catch (restoreErr) {
           setError(`Unable to restore transaction: ${restoreErr.message}`)
-          return
         }
-        setTransactions((prev) => [data, ...prev])
-        toast.success('Transaction restored.')
       })
     } catch (err) {
       setError(
@@ -303,8 +259,7 @@ export default function Transactions({ initialTab = 'ledger' }) {
         })
       }
 
-      const { error: insErr } = await supabase.from('transactions').insert(toInsert)
-      if (insErr) throw insErr
+      await bulkInsertTransactions(toInsert)
       setSuccess(`Imported ${toInsert.length} transactions from statement!`)
       setTimeout(() => setSuccess(''), 4000)
       fetchTransactions()
@@ -318,18 +273,11 @@ export default function Transactions({ initialTab = 'ledger' }) {
     setMergingDups(true)
     setError('')
     try {
-      const { data: allRows, error: fetchErr } = await supabase
-        .from('transactions')
-        .select('id, date, amount, type, note, created_at')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: true })
-        .limit(2500)
-
-      if (fetchErr) throw fetchErr
+      const allRows = await fetchDuplicateCandidateTransactions(user.id)
 
       const seen = new Set()
       const duplicateIds = []
-      for (const tx of allRows || []) {
+      for (const tx of allRows) {
         const key = `${tx.date || ''}|${Math.round(Number(tx.amount || 0) * 100)}|${tx.type || 'expense'}|${String(tx.note || '').trim().toLowerCase()}`
         if (seen.has(key)) {
           duplicateIds.push(tx.id)
@@ -343,15 +291,7 @@ export default function Transactions({ initialTab = 'ledger' }) {
         return
       }
 
-      for (let i = 0; i < duplicateIds.length; i += 50) {
-        const chunk = duplicateIds.slice(i, i + 50)
-        const { error: delErr } = await supabase
-          .from('transactions')
-          .delete()
-          .in('id', chunk)
-          .eq('user_id', user.id)
-        if (delErr) throw delErr
-      }
+      await bulkDeleteTransactionsByIds(duplicateIds)
 
       toast.success(
         `Merged & removed ${duplicateIds.length} duplicate transaction${duplicateIds.length === 1 ? '' : 's'}!`

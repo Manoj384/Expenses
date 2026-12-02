@@ -229,9 +229,17 @@ export default function TransactionDetailsModal({
   const typeMeta = TYPE_CONFIG[transaction.type] || TYPE_CONFIG.expense
   const TypeIcon = typeMeta.icon
 
-  const receipt = transaction.receipt_url || transaction.receipt || localStorage.getItem(`ft_receipt_${transaction.id}`)
+  const receipt =
+    transaction.receipt_path ||
+    transaction.receipt_url ||
+    transaction.receipt ||
+    localStorage.getItem(`ft_receipt_${transaction.id}`)
   const isPdf = receipt && (receipt.toLowerCase().includes('.pdf') || receipt.includes('application/pdf'))
-  const rawTime = transaction.time || transaction.created_at || localStorage.getItem(`ft_tx_time_${transaction.id}`)
+  const rawTime =
+    transaction.tx_time ||
+    transaction.time ||
+    transaction.created_at ||
+    localStorage.getItem(`ft_tx_time_${transaction.id}`)
 
   const handleCopyId = () => {
     if (transaction.id) {

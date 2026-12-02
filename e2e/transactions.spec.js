@@ -18,9 +18,20 @@ test.describe('Transactions Flow & Visual Validation', () => {
     await expect(addBtn).toBeVisible()
     await addBtn.click()
 
-    // Modal should become visible with dialog title
+    // Modal should become visible with dialog title and Voice AI Quick Fill
     const modalHeading = page.getByRole('heading', { name: 'Add Transaction' })
     await expect(modalHeading).toBeVisible()
     await expect(page.locator('label[for="amount"]')).toBeVisible()
+
+    const speakBtn = page.getByRole('button', { name: /Speak to add transaction/i })
+    await expect(speakBtn).toBeVisible()
+
+    const voiceInput = page.getByLabel(/Voice transcript or natural phrase/i)
+    await voiceInput.fill('Spent 450 on petrol via GPay')
+    await page.getByRole('button', { name: 'Auto-Fill' }).click()
+
+    await expect(page.locator('#amount')).toHaveValue('450')
+    await expect(page.locator('#type')).toHaveValue('expense')
+    await expect(page.locator('#note')).toHaveValue(/petrol/i)
   })
 })

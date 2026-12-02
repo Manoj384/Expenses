@@ -1,8 +1,8 @@
 import { useState, useMemo, useEffect } from 'react'
 import Modal from './Modal'
 import { formatCurrency } from '../utils/formatCurrency'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import { fetchCalendarWindowData } from '../features/calendar/api/calendarRepository'
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -28,14 +28,10 @@ export default function CashFlowCalendarModal({ isOpen, onClose, transactions = 
     if (!isOpen || !user) return
     const fetchAll = async () => {
       try {
-        const [txRes, sipRes, debtRes] = await Promise.all([
-          transactions.length === 0 ? supabase.from('transactions').select('*, categories(name)').eq('user_id', user.id) : Promise.resolve({ data: transactions }),
-          sips.length === 0 ? supabase.from('sips').select('*').eq('user_id', user.id) : Promise.resolve({ data: sips }),
-          debts.length === 0 ? supabase.from('debts').select('*').eq('user_id', user.id) : Promise.resolve({ data: debts }),
-        ])
-        if (txRes.data) setLiveTxns(txRes.data)
-        if (sipRes.data) setLiveSips(sipRes.data)
-        if (debtRes.data) setLiveDebts(debtRes.data)
+        const next = await fetchCalendarWindowData(user.id, { transactions, sips, debts })
+        setLiveTxns(next.transactions)
+        setLiveSips(next.sips)
+        setLiveDebts(next.debts)
       } catch {}
     }
     fetchAll()

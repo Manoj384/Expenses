@@ -1,10 +1,15 @@
 import { useState } from 'react'
 import Modal from './Modal'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { downloadBackupFile } from '../utils/offlineStorage'
 import { encryptBackupData, decryptBackupData, reconcileTransactions } from '../utils/backupRestoreEngine'
+import {
+  fetchAllCloudEntitiesForBackup,
+  fetchTransactionDedupeSnapshots,
+  purgePersonalCloudEntities,
+  upsertEntityChunks,
+} from '../features/backup/api/backupRepository'
 import {
   Download,
   Upload,
@@ -15,7 +20,6 @@ import {
   RotateCcw,
 } from 'lucide-react'
 
-import { logger } from '../utils/logger.js'
 const SNAPSHOT_KEY = 'ft_pre_restore_snapshot'
 
 export default function DataBackupModal({ isOpen, onClose }) {
@@ -41,37 +45,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
 
   if (!isOpen) return null
 
-  const chunkArray = (arr, size = 50) => {
-    const chunks = []
-    for (let i = 0; i < arr.length; i += size) {
-      chunks.push(arr.slice(i, i + size))
-    }
-    return chunks
-  }
-
-  const fetchAllCloudEntities = async (userId) => {
-    const [catRes, pmRes, txRes, mfRes, debtRes, sipRes, goalRes, budRes] = await Promise.all([
-      supabase.from('categories').select('*').eq('user_id', userId),
-      supabase.from('payment_methods').select('*').eq('user_id', userId),
-      supabase.from('transactions').select('*').eq('user_id', userId),
-      supabase.from('mutual_funds').select('*').eq('user_id', userId),
-      supabase.from('debts').select('*').eq('user_id', userId),
-      supabase.from('sips').select('*').eq('user_id', userId),
-      supabase.from('goals').select('*').eq('user_id', userId),
-      supabase.from('budgets').select('*').eq('user_id', userId),
-    ])
-
-    return {
-      categories: catRes.data || [],
-      payment_methods: pmRes.data || [],
-      transactions: txRes.data || [],
-      mutual_funds: mfRes.data || [],
-      debts: debtRes.data || [],
-      sips: sipRes.data || [],
-      goals: goalRes.data || [],
-      budgets: budRes.data || [],
-    }
-  }
+  const fetchAllCloudEntities = async (userId) => fetchAllCloudEntitiesForBackup(userId)
 
   const handlePurgeAllData = async () => {
     if (deleteInputText.trim().toUpperCase() !== 'DELETE') {
@@ -84,14 +58,7 @@ export default function DataBackupModal({ isOpen, onClose }) {
     }
     setPurgingData(true)
     try {
-      await Promise.all([
-        supabase.from('transactions').delete().eq('user_id', user.id),
-        supabase.from('mutual_funds').delete().eq('user_id', user.id),
-        supabase.from('debts').delete().eq('user_id', user.id),
-        supabase.from('sips').delete().eq('user_id', user.id),
-        supabase.from('goals').delete().eq('user_id', user.id),
-        supabase.from('budgets').delete().eq('user_id', user.id),
-      ])
+      await purgePersonalCloudEntities(user.id)
       toastSuccess('All personal financial records have been permanently wiped.')
       setShowDeleteConfirm(false)
       setDeleteInputText('')
@@ -170,32 +137,19 @@ export default function DataBackupModal({ isOpen, onClose }) {
     const stats = []
 
     if (mode === 'replace') {
-      await Promise.all([
-        supabase.from('transactions').delete().eq('user_id', userId),
-        supabase.from('mutual_funds').delete().eq('user_id', userId),
-        supabase.from('debts').delete().eq('user_id', userId),
-        supabase.from('sips').delete().eq('user_id', userId),
-        supabase.from('goals').delete().eq('user_id', userId),
-        supabase.from('budgets').delete().eq('user_id', userId),
-      ])
+      await purgePersonalCloudEntities(userId)
     }
 
     // Topological Step 1: Categories & Payment Methods
     if (Array.isArray(payloadData.categories) && payloadData.categories.length > 0) {
       const cats = payloadData.categories.map(({ created_at, ...c }) => ({ ...c, user_id: userId }))
-      for (const chunk of chunkArray(cats)) {
-        const { error } = await supabase.from('categories').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Category batch error:', error)
-      }
+      await upsertEntityChunks('categories', cats, 'Category')
       stats.push(`${cats.length} categories`)
     }
 
     if (Array.isArray(payloadData.payment_methods) && payloadData.payment_methods.length > 0) {
       const pms = payloadData.payment_methods.map(({ created_at, ...p }) => ({ ...p, user_id: userId }))
-      for (const chunk of chunkArray(pms)) {
-        const { error } = await supabase.from('payment_methods').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Payment method batch error:', error)
-      }
+      await upsertEntityChunks('payment_methods', pms, 'Payment method')
       stats.push(`${pms.length} payment methods`)
     }
 
@@ -204,71 +158,50 @@ export default function DataBackupModal({ isOpen, onClose }) {
       let txns = payloadData.transactions.map(({ created_at, ...t }) => ({ ...t, user_id: userId }))
 
       if (mode === 'merge') {
-        const { data: existingTxns } = await supabase
-          .from('transactions')
-          .select('date, amount, note, type')
-          .eq('user_id', userId)
-        const { toInsert, skippedDuplicates } = reconcileTransactions(existingTxns || [], txns)
+        const existingTxns = await fetchTransactionDedupeSnapshots(userId)
+        const { toInsert, skippedDuplicates } = reconcileTransactions(existingTxns, txns)
         txns = toInsert
         if (skippedDuplicates > 0) {
           stats.push(`${skippedDuplicates} duplicate txns skipped`)
         }
       }
 
-      for (const chunk of chunkArray(txns)) {
-        const { error } = await supabase.from('transactions').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Transaction batch error:', error)
-      }
+      await upsertEntityChunks('transactions', txns, 'Transaction')
       stats.push(`${txns.length} transactions`)
     }
 
     // Topological Step 3: Mutual Funds
     if (Array.isArray(payloadData.mutual_funds) && payloadData.mutual_funds.length > 0) {
       const mfs = payloadData.mutual_funds.map(({ created_at, ...m }) => ({ ...m, user_id: userId }))
-      for (const chunk of chunkArray(mfs)) {
-        const { error } = await supabase.from('mutual_funds').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Mutual fund batch error:', error)
-      }
+      await upsertEntityChunks('mutual_funds', mfs, 'Mutual fund')
       stats.push(`${mfs.length} funds`)
     }
 
     // Topological Step 4: SIPs (strictly excludes fund_id column guardrail)
     if (Array.isArray(payloadData.sips) && payloadData.sips.length > 0) {
       const sips = payloadData.sips.map(({ created_at, fund_id, ...s }) => ({ ...s, user_id: userId }))
-      for (const chunk of chunkArray(sips)) {
-        const { error } = await supabase.from('sips').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('SIP batch error:', error)
-      }
+      await upsertEntityChunks('sips', sips, 'SIP')
       stats.push(`${sips.length} SIPs`)
     }
 
     // Topological Step 5: Debts
     if (Array.isArray(payloadData.debts) && payloadData.debts.length > 0) {
       const debts = payloadData.debts.map(({ created_at, ...d }) => ({ ...d, user_id: userId }))
-      for (const chunk of chunkArray(debts)) {
-        const { error } = await supabase.from('debts').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Debt batch error:', error)
-      }
+      await upsertEntityChunks('debts', debts, 'Debt')
       stats.push(`${debts.length} debts`)
     }
 
     // Topological Step 6: Goals (strictly excludes notes/description column guardrail)
     if (Array.isArray(payloadData.goals) && payloadData.goals.length > 0) {
       const goals = payloadData.goals.map(({ created_at, notes, description, ...g }) => ({ ...g, user_id: userId }))
-      for (const chunk of chunkArray(goals)) {
-        const { error } = await supabase.from('goals').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Goal batch error:', error)
-      }
+      await upsertEntityChunks('goals', goals, 'Goal')
       stats.push(`${goals.length} goals`)
     }
 
     // Topological Step 7: Budgets
     if (Array.isArray(payloadData.budgets) && payloadData.budgets.length > 0) {
       const budgets = payloadData.budgets.map(({ created_at, ...b }) => ({ ...b, user_id: userId }))
-      for (const chunk of chunkArray(budgets)) {
-        const { error } = await supabase.from('budgets').upsert(chunk, { onConflict: 'id' })
-        if (error) logger.warn('Budget batch error:', error)
-      }
+      await upsertEntityChunks('budgets', budgets, 'Budget')
       stats.push(`${budgets.length} budgets`)
     }
 

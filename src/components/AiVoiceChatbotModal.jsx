@@ -3,11 +3,11 @@ import Modal from './Modal'
 import { processVoiceAssistantQuery } from '../utils/voiceAssistantEngine'
 import { formatCurrency } from '../utils/formatCurrency'
 import { playWakeChime, playSuccessChime, enrollVoice, getVoiceProfile, deleteVoiceProfile, isVoiceEnrolled, isWakeWordEnabled, setWakeWordEnabled } from '../utils/wakeWordDetector'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { queryGeminiAi } from '../utils/geminiAiService'
 import { evaluateConversationalQuery } from '../utils/conversationalVoiceCompanion'
 import { getOrFetchAiContext, invalidateAiContextCache } from '../utils/aiContextCache'
+import { fetchVoiceAssistantSnapshot, recordVoiceLoggedTransaction } from '../features/ai/api/aiContextRepository'
 import {
   Mic,
   MicOff,
@@ -74,35 +74,7 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
         if (user) {
           const { data } = await getOrFetchAiContext({
             userId: `voice_${user.id}`,
-            fetcher: async () => {
-              const [{ data: txns }, { data: bills }, { data: funds }] = await Promise.all([
-                supabase.from('transactions').select('amount, date, type, note, categories(name)').eq('user_id', user.id).limit(100),
-                supabase.from('bills').select('name, amount, due_day, is_paid').eq('user_id', user.id),
-                supabase.from('mutual_funds').select('invested_amount, current_value').eq('user_id', user.id),
-              ])
-
-              const mKey = new Date().toISOString().slice(0, 7)
-              const mTxns = (txns || []).filter(t => (t.date || '').startsWith(mKey))
-              const monthlyExpense = mTxns.filter(t => t.type === 'expense').reduce((s, t) => s + Number(t.amount || 0), 0)
-              const monthlyIncome = mTxns.filter(t => t.type === 'income').reduce((s, t) => s + Number(t.amount || 0), 0)
-
-              const invested = (funds || []).reduce((s, f) => s + Number(f.invested_amount || 0), 0)
-              const currentVal = (funds || []).reduce((s, f) => s + Number(f.current_value || 0), 0)
-
-              return {
-                userName: displayName || 'there',
-                netWorth: currentVal,
-                investedAmount: invested,
-                currentPortfolio: currentVal,
-                totalProfit: currentVal - invested,
-                monthlyExpense,
-                monthlyIncome,
-                upcomingBills: (bills || []).filter(b => !b.is_paid),
-                transactions: txns || [],
-                mutualFunds: funds || [],
-                bills: bills || [],
-              }
-            },
+            fetcher: () => fetchVoiceAssistantSnapshot(user.id, displayName),
           })
 
           setContextData(data)
@@ -251,25 +223,7 @@ export default function AiVoiceChatbotModal({ isOpen, onClose, onTransactionCrea
     if (localResponse.intent === 'LOG_EXPENSE' && localResponse.parsedExpense && user) {
       try {
         setSaving(true)
-        const p = localResponse.parsedExpense
-        const [catsRes, pmsRes] = await Promise.all([
-          supabase.from('categories').select('id, name, type').eq('user_id', user.id),
-          supabase.from('payment_methods').select('id, name').eq('user_id', user.id),
-        ])
-
-        const matchedCat = (catsRes.data || []).find(c => c.name.toLowerCase().includes(p.category.toLowerCase())) || catsRes.data?.[0]
-        const matchedPm = (pmsRes.data || []).find(pm => pm.name.toLowerCase().includes(p.paymentMethod.toLowerCase())) || pmsRes.data?.[0]
-
-        await supabase.from('transactions').insert({
-          user_id: user.id,
-          amount: p.amount,
-          type: p.type,
-          note: p.description,
-          date: p.date,
-          category_id: matchedCat?.id || null,
-          payment_method_id: matchedPm?.id || null,
-        })
-
+        await recordVoiceLoggedTransaction(user.id, localResponse.parsedExpense)
         invalidateAiContextCache()
         window.dispatchEvent(new CustomEvent('transaction-updated'))
         if (onTransactionCreated) onTransactionCreated()

@@ -123,16 +123,62 @@ export const budgetSchema = z.object({
   ),
 })
 
-export const debtSchema = z.object({
-  name: z
-    .string({ message: 'Please enter a title / name for this record.' })
-    .trim()
-    .min(1, 'Please enter a title / name for this record.')
-    .max(120, 'Debt title must be 120 characters or fewer.'),
-  principal: finitePositiveAmount('Principal amount'),
-  outstanding: finiteNonNegativeAmount('Outstanding balance'),
-  emi: finiteNonNegativeAmount('Monthly EMI'),
-})
+export const debtSchema = z
+  .object({
+    name: z
+      .string({ message: 'Please enter a title / name for this record.' })
+      .trim()
+      .min(1, 'Please enter a title / name for this record.')
+      .max(120, 'Debt title must be 120 characters or fewer.'),
+    debt_type: z.enum(['personal', 'bank', 'card', 'lent']).optional(),
+    principal: finitePositiveAmount('Principal amount'),
+    outstanding: finiteNonNegativeAmount('Outstanding balance'),
+    emi: finiteNonNegativeAmount('Monthly EMI'),
+    interest_rate: z.preprocess(
+      (val) => (val === '' || val === null || val === undefined ? null : Number(val)),
+      z
+        .number({ message: 'Interest rate must be a valid number.' })
+        .refine((n) => Number.isFinite(n), { message: 'Interest rate must be a valid number.' })
+        .min(0, 'Interest rate cannot be negative.')
+        .max(100, 'Interest rate cannot exceed 100% p.a.')
+        .nullable()
+    ),
+    due_day: z.preprocess(
+      (val) => (val === '' || val === null || val === undefined ? null : Number(val)),
+      z
+        .number({ message: 'Due day must be a valid day of month.' })
+        .int('Due day must be a whole day (1-31).')
+        .min(1, 'Due day must be between 1 and 31.')
+        .max(31, 'Due day must be between 1 and 31.')
+        .nullable()
+    ),
+    start_date: z
+      .string()
+      .optional()
+      .nullable()
+      .refine((v) => !v || DATE_REGEX.test(v), { message: 'Start date must be a valid YYYY-MM-DD date.' }),
+    target_date: z
+      .string()
+      .optional()
+      .nullable()
+      .refine((v) => !v || DATE_REGEX.test(v), { message: 'Target date must be a valid YYYY-MM-DD date.' }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.outstanding > data.principal) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['outstanding'],
+        message: 'Outstanding balance cannot exceed the principal amount.',
+      })
+    }
+    if (data.start_date && data.target_date && data.target_date < data.start_date) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['target_date'],
+        message: 'Target payoff date cannot be earlier than the start date.',
+      })
+    }
+  })
 
 /**
  * Extracts first error + field-keyed map from a Zod validation result.

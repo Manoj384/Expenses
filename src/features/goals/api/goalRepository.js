@@ -44,3 +44,15 @@ export async function updateGoalCurrentAmount(goalId, amount) {
 export async function deleteGoalRecord(goalId) {
   return supabase.from('goals').delete().eq('id', goalId)
 }
+
+export async function insertGoalContributionTransaction(txPayload) {
+  return supabase.from('transactions').insert(txPayload)
+}
+
+export async function updateGoalContributionTransaction(txId, patch) {
+  return supabase.from('transactions').update(patch).eq('id', txId)
+}
+
+export async function deleteGoalContributionTransaction(txId) {
+  return supabase.from('transactions').delete().eq('id', txId)
+}

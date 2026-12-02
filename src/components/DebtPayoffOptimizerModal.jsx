@@ -28,7 +28,12 @@ import {
 
 // Default interest rates by debt category if not specified
 function getDefaultApr(debt) {
-  if (debt.interest_rate !== undefined && !isNaN(Number(debt.interest_rate))) {
+  if (
+    debt.interest_rate !== undefined &&
+    debt.interest_rate !== null &&
+    debt.interest_rate !== '' &&
+    !isNaN(Number(debt.interest_rate))
+  ) {
     return Number(debt.interest_rate)
   }
   const t = debt.debt_type || ''
@@ -158,6 +163,13 @@ export default function DebtPayoffOptimizerModal({ isOpen, onClose, debts = [] }
   const avalanche = useMemo(() => simulatePayoff(activeDebts, extraPayment, 'avalanche'), [activeDebts, extraPayment])
 
   const currentResult = selectedStrategy === 'avalanche' ? avalanche : snowball
+  const estimatedAprCount = useMemo(
+    () =>
+      activeDebts.filter(
+        (d) => d.interest_rate === null || d.interest_rate === undefined || d.interest_rate === ''
+      ).length,
+    [activeDebts]
+  )
   const interestSaved = Math.max(0, baseline.totalInterest - currentResult.totalInterest)
   const monthsSaved = Math.max(0, baseline.months - currentResult.months)
 
@@ -349,9 +361,26 @@ export default function DebtPayoffOptimizerModal({ isOpen, onClose, debts = [] }
           </div>
         )}
 
+        {/* Disclaimer & Estimation Clarity */}
+        <div
+          data-testid="optimizer-disclaimer"
+          className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-900 dark:text-amber-200 space-y-1"
+        >
+          <p className="font-semibold">
+            Planning Preview Only (Not Guaranteed)
+          </p>
+          <p className="opacity-90 leading-relaxed">
+            Interest savings and payoff timelines are simulated estimates and are not guaranteed.
+            {estimatedAprCount > 0
+              ? ` ${estimatedAprCount} of ${activeDebts.length} account(s) have no interest rate set and use category default APR estimates (edit a debt to add exact APR).`
+              : ' Calculations use the exact interest rates saved on your debt records.'}{' '}
+            Changing extra monthly payment previews scenarios without altering any debt balances.
+          </p>
+        </div>
+
         {/* Modal Actions */}
         <div className="flex justify-end pt-1">
-          <button onClick={onClose} className="btn-primary text-xs px-5 py-2">
+          <button onClick={onClose} className="btn-primary text-xs px-5 py-2 cursor-pointer">
             Done
           </button>
         </div>

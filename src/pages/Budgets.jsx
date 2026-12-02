@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import { fetchBudgetWorkspaceData, saveBudgetRecord } from '../features/budgets/api/budgetRepository'
 import Layout from '../components/Layout'
 import Modal from '../components/Modal'
 import SkeletonPage from '../components/SkeletonLoader'
@@ -73,20 +73,19 @@ export default function Budgets({ isEmbedded = false }) {
       const prevStart = `${new Date(nowD.getFullYear(), nowD.getMonth() - 1, 1).toISOString().slice(0, 10)}`
       const prevEnd = `${new Date(nowD.getFullYear(), nowD.getMonth(), 0).toISOString().slice(0, 10)}`
 
-      const [catRes, budRes, txRes, prevTxRes] = await Promise.all([
-        supabase.from('categories').select('*').eq('user_id', user.id).eq('type', 'expense'),
-        supabase.from('budgets').select('*').eq('user_id', user.id),
-        supabase.from('transactions').select('id, amount, category_id, type, note').eq('user_id', user.id).gte('date', monthStart).lte('date', monthEnd),
-        supabase.from('transactions').select('id, amount, category_id, type, note').eq('user_id', user.id).gte('date', prevStart).lte('date', prevEnd),
-      ])
+      const { categories: cats, budgets: budList, currentTxns, prevTxns } = await fetchBudgetWorkspaceData(user.id, {
+        monthStart,
+        monthEnd,
+        prevStart,
+        prevEnd,
+      })
 
-      const cats = catRes.data || []
       setCategories(cats)
-      setBudgets(budRes.data || [])
+      setBudgets(budList)
 
       const spentByCat = {}
       let detectedIncome = 0
-      for (const tx of txRes.data || []) {
+      for (const tx of currentTxns) {
         const isSavings = tx.type === 'savings' || tx.note?.startsWith('[Savings]') || (typeof localStorage !== 'undefined' && localStorage.getItem(`ft_tx_type_${tx.id}`) === 'savings')
         if (isSavings) continue
         if (tx.type === 'expense' && tx.category_id) {
@@ -98,7 +97,7 @@ export default function Budgets({ isEmbedded = false }) {
       setSpendingMap(spentByCat)
 
       const prevSpentByCat = {}
-      for (const tx of prevTxRes.data || []) {
+      for (const tx of prevTxns) {
         const isSavings = tx.type === 'savings' || tx.note?.startsWith('[Savings]')
         if (isSavings) continue
         if (tx.type === 'expense' && tx.category_id) {
@@ -209,11 +208,7 @@ export default function Budgets({ isEmbedded = false }) {
         alert_threshold_pct: Math.round(validation.data.alert_threshold_pct),
       }
 
-      if (editCategory.budgetId) {
-        await supabase.from('budgets').update(payload).eq('id', editCategory.budgetId)
-      } else {
-        await supabase.from('budgets').insert(payload)
-      }
+      await saveBudgetRecord({ budgetId: editCategory.budgetId, payload })
 
       flash(`Budget limit updated for ${editCategory.catName}!`)
       setShowModal(false)

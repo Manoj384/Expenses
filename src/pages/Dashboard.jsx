@@ -30,7 +30,7 @@ import {
 import { frequencyLabel } from '../utils/sipUtils'
 import {
   calculateOperatingSummary,
-  calculateTrueNetWorth,
+  calculateDebtSummary,
   classifyTransactionType,
 } from '../utils/financialMathCore'
 import { enrichFundsWithCachedNavs, checkAndInvalidateMfCache } from '../utils/mfApi'
@@ -38,9 +38,8 @@ import {
   Clock,
   AlertCircle,
   BarChart3,
-  ArrowRight,
-  Landmark,
   Plus,
+  Mic,
   Calendar,
   SlidersHorizontal,
 } from 'lucide-react'
@@ -111,7 +110,6 @@ export default function Dashboard() {
   const [categories, setCategories] = useState([])
   const [activeSips, setActiveSips] = useState(0)
   const [totalDebt, setTotalDebt] = useState(0)
-  const [customAssetsTotal, setCustomAssetsTotal] = useState(0)
   const [recentTxns, setRecentTxns] = useState([])
   const [upcomingSips, setUpcomingSips] = useState([])
   const [debtsList, setDebtsList] = useState([])
@@ -155,7 +153,6 @@ export default function Dashboard() {
         mfRes,
         trendTxRes,
         catRes,
-        assetRes,
         budgetRes,
         billRes,
       } = await fetchDashboardWorkspaceData(user.id)
@@ -182,9 +179,9 @@ export default function Dashboard() {
       setCategories(loadedCats)
       setAllTxns(normalizedAll)
       setActiveSips(sipRes.count ?? 0)
-      setDebtsList(debtRes.data || [])
-      setTotalDebt((debtRes.data || []).reduce((s, d) => s + Number(d.outstanding || 0), 0))
-      setCustomAssetsTotal((assetRes.data || []).reduce((s, a) => s + Number(a.value || 0), 0))
+      const loadedDebts = debtRes.data || []
+      setDebtsList(loadedDebts)
+      setTotalDebt(calculateDebtSummary(loadedDebts).totalBorrowed)
       setRecentTxns(normalizedRecent)
       setUpcomingSips(upcomingRes.data || [])
       setBudgetsList(!budgetRes.error && Array.isArray(budgetRes.data) ? budgetRes.data : [])
@@ -355,22 +352,7 @@ export default function Dashboard() {
       ? Math.round(((periodIncome - periodExpense) / periodIncome) * 100)
       : 0
 
-  const displayInvestedAmount =
-    periodTransfers > 0 && datePreset === 'this_month'
-      ? totalMfValue + periodTransfers
-      : totalMfValue > 0
-      ? totalMfValue
-      : periodTransfers
-
-  const netWorthMetrics = useMemo(
-    () =>
-      calculateTrueNetWorth({
-        mutualFundsValue: totalMfValue,
-        customAssets: customAssetsTotal,
-        debtsOutstanding: totalDebt,
-      }),
-    [totalMfValue, customAssetsTotal, totalDebt]
-  )
+  const displayInvestedAmount = totalMfValue > 0 ? totalMfValue : totalMfInvested
 
   // Category Breakdown for active period
   const categoryBreakdown = useMemo(() => {
@@ -422,10 +404,12 @@ export default function Dashboard() {
     return Object.values(buckets)
   }, [allTxns, categories])
 
-  const activeDebts = useMemo(
-    () => debtsList.filter((d) => Number(d.outstanding || 0) > 0 && d.status !== 'paid'),
+  const debtSummary = useMemo(
+    () => calculateDebtSummary(debtsList),
     [debtsList]
   )
+  const activeDebts = debtSummary.activeBorrowings
+  const totalLent = debtSummary.totalLent
 
   const currentMonthSummary = useMemo(() => {
     if (rpcMonthSummary && typeof rpcMonthSummary.totalIncome === 'number') {
@@ -584,128 +568,111 @@ export default function Dashboard() {
             </div>
           )}
 
-          {/* TIER 1: Unified Net Worth + 5 Financial Tiles Card (Exact Match to Reference) */}
-          <section className="card mb-5 p-5 sm:p-6" aria-label="Core financial overview">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-              {/* Left 4 cols: Net Worth */}
-              <div className="lg:col-span-4 lg:border-r lg:border-slate-200/80 dark:lg:border-slate-800 lg:pr-6">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                    <Landmark className="h-3.5 w-3.5 text-indigo-700 dark:text-indigo-400" />
-                    Net Worth
-                  </span>
-                  <Link
-                    to="/net-worth"
-                    className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                  >
-                    Details <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-
-                <p className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
-                  {formatCurrency(netWorthMetrics.netWorth)}
+          {/* TIER 1: 6 Financial Overview Cards (Earned/Income | Spent | Net Savings | Savings/Investment | Invested | Debt) */}
+          <section className="card mb-5 p-4 sm:p-5" aria-label="Core financial overview">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              <Link
+                to="/transactions?type=income"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+              >
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Earned / Income</p>
+                <p
+                  className="text-sm sm:text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1 truncate"
+                  title={formatCurrency(periodIncome)}
+                >
+                  {formatCurrency(periodIncome)}
                 </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                  {activeDateRange.label}
+                </p>
+              </Link>
 
-                <div className="flex items-center gap-4 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs">
-                  <div>
-                    <span className="text-slate-600 dark:text-slate-400">Assets: </span>
-                    <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatCurrencyShort(netWorthMetrics.totalAssets)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-600 dark:text-slate-400">Debts: </span>
-                    <strong className="text-rose-700 dark:text-rose-400 tabular-nums">
-                      {formatCurrencyShort(netWorthMetrics.totalLiabilities)}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right 8 cols: 5 Inset Metric Cards (Earned | Spent | Savings | Invested | Total Debt) */}
-              <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-5 gap-3">
-                <Link
-                  to="/transactions?type=income"
-                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+              <Link
+                to="/transactions?type=expense"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-700 transition-colors"
+              >
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Spent</p>
+                <p
+                  className="text-sm sm:text-base font-bold text-rose-700 dark:text-rose-400 tabular-nums mt-1 truncate"
+                  title={formatCurrency(periodExpense)}
                 >
-                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Earned</p>
-                  <p
-                    className="text-sm sm:text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1 truncate"
-                    title={formatCurrency(periodIncome)}
-                  >
-                    {formatCurrency(periodIncome)}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                    {activeDateRange.label}
-                  </p>
-                </Link>
+                  {formatCurrency(periodExpense)}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                  Operating spend
+                </p>
+              </Link>
 
-                <Link
-                  to="/transactions?type=expense"
-                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-700 transition-colors"
+              <Link
+                to="/transactions"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+              >
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Net Savings</p>
+                <p
+                  className={`text-sm sm:text-base font-bold tabular-nums mt-1 truncate ${
+                    netCashSavings >= 0
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-rose-700 dark:text-rose-400'
+                  }`}
+                  title={formatCurrency(netCashSavings)}
                 >
-                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Spent</p>
-                  <p
-                    className="text-sm sm:text-base font-bold text-rose-700 dark:text-rose-400 tabular-nums mt-1 truncate"
-                    title={formatCurrency(periodExpense)}
-                  >
-                    {formatCurrency(periodExpense)}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                    Operating spend
-                  </p>
-                </Link>
+                  {formatCurrency(netCashSavings)}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate tabular-nums">
+                  Earned − Spent · {savingsRate}%
+                </p>
+              </Link>
 
-                <Link
-                  to="/planning?tab=goals"
-                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+              <Link
+                to="/transactions?type=savings"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700 transition-colors"
+              >
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Savings / Investment</p>
+                <p
+                  className="text-sm sm:text-base font-bold text-sky-700 dark:text-sky-400 tabular-nums mt-1 truncate"
+                  title={formatCurrency(periodTransfers)}
                 >
-                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Savings</p>
-                  <p
-                    className={`text-base sm:text-lg font-bold tabular-nums mt-1 ${
-                      netCashSavings >= 0
-                        ? 'text-slate-900 dark:text-white'
-                        : 'text-rose-700 dark:text-rose-400'
-                    }`}
-                  >
-                    {Math.abs(netCashSavings) >= 100000
-                      ? formatCurrency(netCashSavings)
-                      : formatCurrencyShort(netCashSavings)}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate tabular-nums">
-                    {periodTransfers > 0
-                      ? `Transfers / SIP: ${formatCurrencyShort(periodTransfers)}`
-                      : `Rate: ${savingsRate}%`}
-                  </p>
-                </Link>
+                  {formatCurrency(periodTransfers)}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                  Logged savings &amp; transfers
+                </p>
+              </Link>
 
-                <Link
-                  to="/investments?tab=portfolio"
-                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+              <Link
+                to="/mutual-funds"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+              >
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Invested</p>
+                <p
+                  className="text-sm sm:text-base font-bold text-indigo-700 dark:text-indigo-400 tabular-nums mt-1 truncate"
+                  title={formatCurrency(displayInvestedAmount)}
                 >
-                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Invested</p>
-                  <p className="text-base sm:text-lg font-bold text-indigo-700 dark:text-indigo-400 tabular-nums mt-1">
-                    {formatCurrencyShort(displayInvestedAmount)}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                    {totalMfGain >= 0 ? '+' : ''}
-                    {mfGainPercent}% · {activeSips} SIPs
-                  </p>
-                </Link>
+                  {formatCurrency(displayInvestedAmount)}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                  {totalMfGain >= 0 ? '+' : ''}
+                  {mfGainPercent}% · {activeSips} SIPs · Mutual Funds
+                </p>
+              </Link>
 
-                <Link
-                  to="/planning?tab=debts"
-                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700 transition-colors col-span-2 sm:col-span-1"
+              <Link
+                to="/debts"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700 transition-colors"
+              >
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Debt</p>
+                <p
+                  className="text-sm sm:text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums mt-1 truncate"
+                  title={formatCurrency(totalDebt)}
                 >
-                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Total Debt</p>
-                  <p className="text-base sm:text-lg font-bold text-amber-700 dark:text-amber-400 tabular-nums mt-1">
-                    {formatCurrencyShort(totalDebt)}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                    {activeDebts.length} active loan{activeDebts.length === 1 ? '' : 's'}
-                  </p>
-                </Link>
-              </div>
+                  {formatCurrency(totalDebt)}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                  {totalLent > 0
+                    ? `${activeDebts.length} borrowed · Lent ${formatCurrencyShort(totalLent)}`
+                    : `Total Outstanding Debt · ${activeDebts.length} loan${activeDebts.length === 1 ? '' : 's'}`}
+                </p>
+              </Link>
             </div>
           </section>
 
@@ -827,6 +794,14 @@ export default function Dashboard() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('open-quick-add-tx', { detail: { type: 'expense', autoStartVoice: true } }))}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold text-indigo-700 dark:text-indigo-300 transition-colors"
+                        title="Speak to add transaction via Voice AI"
+                      >
+                        <Mic className="h-3 w-3" /> Voice AI
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => window.dispatchEvent(new CustomEvent('open-quick-add-tx'))}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
                       >
@@ -872,9 +847,9 @@ export default function Dashboard() {
                               </p>
                               <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400 flex-wrap">
                                 <span>{formatDate(tx.date)}</span>
-                                {(tx.time || tx.created_at || localStorage.getItem(`ft_tx_time_${tx.id}`)) && (
+                                {(tx.tx_time || tx.time || tx.created_at || localStorage.getItem(`ft_tx_time_${tx.id}`)) && (
                                   <span>
-                                    • {formatTime(tx.time || tx.created_at || localStorage.getItem(`ft_tx_time_${tx.id}`))}
+                                    • {formatTime(tx.tx_time || tx.time || tx.created_at || localStorage.getItem(`ft_tx_time_${tx.id}`))}
                                   </span>
                                 )}
                                 {tx.payment_methods?.name && <span>• {tx.payment_methods.name}</span>}
