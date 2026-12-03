@@ -4,46 +4,16 @@
  * detects discrepancies, duplicate swipes, and auto-suggests category fixes.
  */
 
+import {
+  CATEGORY_RULES,
+  inferLocalCategorySuggestion,
+  getBackgroundClassifiedMap,
+  matchesKeyword,
+  normalizeNotePhrase,
+} from './categorySuggestionEngine.js'
+
 const AUDIT_STORAGE_KEY = 'ft_ai_transaction_audits'
 const RESOLVED_AUDIT_STORAGE_KEY = 'ft_ai_resolved_audits_v1'
-
-const VENDOR_RULES = [
-  {
-    category: 'Food & Dining',
-    aliases: ['food', 'dining', 'restaurant', 'cafe', 'grocer', 'supermarket', 'snack', 'beverage', 'tea', 'coffee', 'swiggy', 'zomato'],
-    keywords: ['swiggy', 'zomato', 'blinkit', 'zepto', 'instamart', 'mcdonald', 'kfc', 'starbucks', 'dominos', 'pizza', 'restaurant', 'cafe', 'biryani', 'lunch', 'dinner', 'breakfast', 'tea', 'coffee', 'chai', 'food'],
-  },
-  {
-    category: 'Fuel & Commute',
-    aliases: ['fuel', 'commute', 'transport', 'travel', 'cab', 'train', 'irctc', 'flight', 'petrol', 'auto', 'parking', 'toll'],
-    keywords: ['uber', 'ola', 'rapido', 'metro', 'petrol', 'diesel', 'fuel', 'shell', 'hpcl', 'iocl', 'bpcl', 'toll', 'fastag', 'parking'],
-  },
-  {
-    category: 'Shopping',
-    aliases: ['shopping', 'retail', 'apparel', 'electronics', 'clothes', 'store'],
-    keywords: ['amazon', 'flipkart', 'myntra', 'ajio', 'zara', 'h&m', 'meesho', 'decathlon', 'nykaa', 'tata cliq', 'reliancedigital', 'croma'],
-  },
-  {
-    category: 'Entertainment',
-    aliases: ['entertainment', 'movie', 'ott', 'music', 'subscription', 'gaming', 'events'],
-    keywords: ['netflix', 'spotify', 'hotstar', 'disney', 'prime video', 'youtube', 'pvr', 'inox', 'cinepolis', 'movie', 'concert', 'steam', 'playstation'],
-  },
-  {
-    category: 'Utilities & Bills',
-    aliases: ['utilit', 'bill', 'recharge', 'broadband', 'wifi', 'internet', 'electric', 'water', 'gas', 'mobile', 'phone'],
-    keywords: ['airtel', 'jio', 'broadband', 'wifi', 'electricity', 'bescom', 'water', 'gas', 'cylinder', 'recharge', 'dth'],
-  },
-  {
-    category: 'Investment & Wealth',
-    aliases: ['invest', 'wealth', 'sip', 'mutual', 'saving', 'stock', 'equity', 'nps', 'ppf'],
-    keywords: ['groww', 'zerodha', 'kuvera', 'indmoney', 'sip', 'mutual fund', 'stocks', 'equity', 'nps', 'ppf'],
-  },
-  {
-    category: 'Health & Medical',
-    aliases: ['health', 'medic', 'pharma', 'doctor', 'hospital', 'clinic', 'wellness'],
-    keywords: ['apollo', 'pharmacy', 'medicine', 'hospital', 'clinic', 'doctor', '1mg', 'pharmeasy', 'pathology', 'dentist'],
-  },
-]
 
 function buildCategoryKey(tx) {
   const name = (tx?.categories?.name || tx?.category || '').trim().toLowerCase()
@@ -79,6 +49,17 @@ function isRuleCategoryMatch(currentCategory, rule) {
     return true
   }
   return Array.isArray(rule.aliases) && rule.aliases.some((alias) => currentCategory.includes(alias))
+}
+
+function isGenericOrMissingCategory(currentCategory) {
+  if (!currentCategory) return true
+  return (
+    currentCategory === 'other expenses' ||
+    currentCategory === 'other' ||
+    currentCategory === 'uncategorized' ||
+    currentCategory === 'general' ||
+    currentCategory === 'miscellaneous'
+  )
 }
 
 /**
@@ -117,9 +98,9 @@ export function markTransactionAuditVerified(txId, categoryId, categoryName) {
 }
 
 /**
- * Audit a single transaction against contextual heuristics and pattern matching
+ * Audit a single transaction against contextual heuristics, learned history, and background AI classifications
  */
-export function reviewTransaction(tx, allTransactions = []) {
+export function reviewTransaction(tx, allTransactions = [], availableCategories = []) {
   if (!tx) return null
 
   const note = (tx.note || '').toLowerCase()
@@ -163,9 +144,65 @@ export function reviewTransaction(tx, allTransactions = []) {
     }
   }
 
-  // 2. Keyword & Vendor Match Rule
-  for (const rule of VENDOR_RULES) {
-    const matchedKeyword = rule.keywords.find((k) => note.includes(k))
+  // 2. Smart Category Suggestion for uncategorized / "Other Expenses" / mismatched transactions
+  const localSuggestion = inferLocalCategorySuggestion({
+    note: tx.note || '',
+    type: tx.type || 'expense',
+    categories: availableCategories,
+    userId: tx.user_id || null,
+  })
+
+  if (localSuggestion) {
+    const matchedRule = CATEGORY_RULES.find(
+      (r) =>
+        r.category.toLowerCase() === String(localSuggestion.suggestedCategoryName || '').toLowerCase() ||
+        (localSuggestion.matchedKeyword && r.keywords.includes(localSuggestion.matchedKeyword))
+    )
+    const matchesCurrent =
+      !isGenericOrMissingCategory(currentCategory) &&
+      (currentCategory.includes(localSuggestion.suggestedCategoryName.toLowerCase()) ||
+        localSuggestion.suggestedCategoryName.toLowerCase().includes(currentCategory) ||
+        (matchedRule ? isRuleCategoryMatch(currentCategory, matchedRule) : false))
+
+    if (!matchesCurrent) {
+      return {
+        txId: tx.id,
+        categoryKey,
+        status: 'suggest_fix',
+        type: 'CATEGORY_MISMATCH',
+        badge: isGenericOrMissingCategory(currentCategory)
+          ? `🤖 AI Suggests: ${localSuggestion.suggestedCategoryName}`
+          : '🤖 AI Suggestion: Category Mismatch',
+        reason: isGenericOrMissingCategory(currentCategory)
+          ? `Note "${tx.note}" looks like it belongs under "${localSuggestion.suggestedCategoryName}".`
+          : `Note mentions "${localSuggestion.matchedKeyword}" which typically belongs to "${localSuggestion.suggestedCategoryName}", rather than "${tx.categories?.name || currentCategory}".`,
+        suggestedCategory: localSuggestion.suggestedCategoryName,
+        suggestedCategoryId: localSuggestion.categoryId || null,
+      }
+    }
+  }
+
+  // 3. Check background LLM classification cache for generic/uncategorized transactions
+  if (isGenericOrMissingCategory(currentCategory) && tx.id) {
+    const bgClassified = getBackgroundClassifiedMap()[tx.id]
+    if (bgClassified?.suggestedCategory) {
+      return {
+        txId: tx.id,
+        categoryKey,
+        status: 'suggest_fix',
+        type: 'CATEGORY_MISMATCH',
+        badge: `🤖 AI Suggests: ${bgClassified.suggestedCategory}`,
+        reason: bgClassified.reason || `Background AI detected "${bgClassified.suggestedCategory}".`,
+        suggestedCategory: bgClassified.suggestedCategory,
+        suggestedCategoryId: bgClassified.suggestedCategoryId || null,
+      }
+    }
+  }
+
+  // 4. Fallback Legacy Keyword Rules (for callers passing category names without full category list)
+  const normalizedNote = normalizeNotePhrase(note)
+  for (const rule of CATEGORY_RULES) {
+    const matchedKeyword = rule.keywords.find((k) => matchesKeyword(normalizedNote, k))
     if (matchedKeyword) {
       const isMatching = isRuleCategoryMatch(currentCategory, rule)
       if (!isMatching && currentCategory) {
@@ -182,7 +219,7 @@ export function reviewTransaction(tx, allTransactions = []) {
     }
   }
 
-  // 3. High Value Expense Check (> ₹20,000)
+  // 5. High Value Expense Check (> ₹20,000)
   if (tx.type === 'expense' && Number(tx.amount) >= 20000) {
     return {
       txId: tx.id,
@@ -195,7 +232,7 @@ export function reviewTransaction(tx, allTransactions = []) {
     }
   }
 
-  // 4. Clean & Verified
+  // 6. Clean & Verified
   return {
     txId: tx.id,
     categoryKey,
@@ -210,13 +247,13 @@ export function reviewTransaction(tx, allTransactions = []) {
 /**
  * Audits a batch of transactions and writes the result to local cache
  */
-export function auditTransactionsBatch(transactions = []) {
+export function auditTransactionsBatch(transactions = [], availableCategories = []) {
   if (!Array.isArray(transactions) || transactions.length === 0) return {}
 
   const auditMap = {}
   for (const tx of transactions) {
     if (!tx.id) continue
-    auditMap[tx.id] = reviewTransaction(tx, transactions)
+    auditMap[tx.id] = reviewTransaction(tx, transactions, availableCategories)
   }
 
   if (typeof localStorage !== 'undefined') {
@@ -235,12 +272,12 @@ export function auditTransactionsBatch(transactions = []) {
 /**
  * Retrieve cached audit result for a transaction, invalidating if category changed
  */
-export function getTransactionAuditResult(tx, fallbackList = []) {
+export function getTransactionAuditResult(tx, fallbackList = [], availableCategories = []) {
   if (!tx) return null
   const currentKey = buildCategoryKey(tx)
 
   if (isCategoryAlreadyVerified(tx)) {
-    return reviewTransaction(tx, fallbackList)
+    return reviewTransaction(tx, fallbackList, availableCategories)
   }
 
   if (typeof localStorage !== 'undefined') {
@@ -256,5 +293,5 @@ export function getTransactionAuditResult(tx, fallbackList = []) {
     } catch {}
   }
 
-  return reviewTransaction(tx, fallbackList)
+  return reviewTransaction(tx, fallbackList, availableCategories)
 }

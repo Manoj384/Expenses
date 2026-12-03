@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react'
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import BottomNav from './BottomNav'
@@ -25,6 +25,7 @@ import {
   Keyboard,
   LogOut,
   Mic,
+  Sparkles,
 } from 'lucide-react'
 
 const AdminLockModal = lazy(() => import('./AdminLockModal'))
@@ -72,6 +73,37 @@ export default function Layout({ children, title, isEmbedded = false }) {
   const [toolkitTab, setToolkitTab] = useState('forecast')
   const [voiceAutoStart, setVoiceAutoStart] = useState(false)
   const [isAppLocked, setIsAppLocked] = useState(false)
+  const [bgAiStatus, setBgAiStatus] = useState(() => backgroundAiWorker.getStatus())
+
+  const loadBackgroundAiContext = useCallback(async () => {
+    if (!user?.id) return null
+    try {
+      const { supabase } = await import('../lib/supabaseClient.js')
+      const [txRes, catRes, debtRes, sipRes, reminderRes] = await Promise.allSettled([
+        supabase
+          .from('transactions')
+          .select('id, user_id, type, amount, note, date, category_id, payment_method_id, created_at, categories(id, name, type), payment_methods(id, name, type)')
+          .eq('user_id', user.id)
+          .order('date', { ascending: false })
+          .limit(60),
+        supabase.from('categories').select('id, name, type').eq('user_id', user.id),
+        supabase.from('debts').select('id, name, outstanding, status, debt_type').eq('user_id', user.id).eq('status', 'active'),
+        supabase.from('sips').select('id, name, amount, active').eq('user_id', user.id).eq('active', true),
+        supabase.from('reminders').select('id, name, amount, due_day, is_paid').eq('user_id', user.id).eq('is_paid', false),
+      ])
+
+      return {
+        userId: user.id,
+        transactions: txRes.status === 'fulfilled' ? txRes.value?.data || [] : [],
+        categories: catRes.status === 'fulfilled' ? catRes.value?.data || [] : [],
+        debts: debtRes.status === 'fulfilled' ? debtRes.value?.data || [] : [],
+        sips: sipRes.status === 'fulfilled' ? sipRes.value?.data || [] : [],
+        bills: reminderRes.status === 'fulfilled' ? reminderRes.value?.data || [] : [],
+      }
+    } catch {
+      return null
+    }
+  }, [user?.id])
 
   const handleCloseOnboarding = () => {
     setShowOnboardingModal(false)
@@ -107,25 +139,39 @@ export default function Layout({ children, title, isEmbedded = false }) {
 
   useEffect(() => {
     if (isEmbedded || !user) return
+    backgroundAiWorker.setContextProvider(loadBackgroundAiContext)
+
+    const onBgStatus = (e) => {
+      if (e?.detail) setBgAiStatus(e.detail)
+    }
+    window.addEventListener('ft-ai-background-status', onBgStatus)
+
+    let lastSweepAt = 0
     const runAuditSweep = async () => {
-      try {
-        const { supabase } = await import('../lib/supabaseClient.js')
-        const { data } = await supabase
-          .from('transactions')
-          .select('*, categories(*), payment_methods(*)')
-          .eq('user_id', user.id)
-          .order('date', { ascending: false })
-          .limit(50)
-        if (data && data.length > 0) {
-          backgroundAiWorker.runMaintenanceSweep({ transactions: data })
-        }
-      } catch {}
+      lastSweepAt = Date.now()
+      const ctx = await loadBackgroundAiContext()
+      if (ctx) {
+        await backgroundAiWorker.runMaintenanceSweep(ctx)
+      }
     }
 
-    runAuditSweep()
+    const initialTimer = setTimeout(runAuditSweep, 450)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSweepAt > 2 * 60 * 1000) {
+        runAuditSweep()
+      }
+    }
+
     window.addEventListener('transaction-updated', runAuditSweep)
-    return () => window.removeEventListener('transaction-updated', runAuditSweep)
-  }, [user, isEmbedded])
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearTimeout(initialTimer)
+      backgroundAiWorker.setContextProvider(null)
+      window.removeEventListener('ft-ai-background-status', onBgStatus)
+      window.removeEventListener('transaction-updated', runAuditSweep)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [user, isEmbedded, loadBackgroundAiContext])
 
   useEffect(() => {
     if (isEmbedded) return
@@ -267,6 +313,30 @@ export default function Layout({ children, title, isEmbedded = false }) {
               {title}
             </h1>
             <NetworkStatusIndicator />
+            {user && (
+              <button
+                type="button"
+                data-testid="bg-ai-status-pill"
+                onClick={() => navigate(bgAiStatus?.fixableCategoriesCount > 0 ? '/transactions' : '/ai-copilot')}
+                title={
+                  bgAiStatus?.fixableCategoriesCount > 0
+                    ? `${bgAiStatus.fixableCategoriesCount} transaction(s) have background AI category suggestions`
+                    : `Background AI active (${bgAiStatus?.aiPowered ? 'AI Gateway + Local Engine' : 'Local Smart Engine'})`
+                }
+                className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  bgAiStatus?.fixableCategoriesCount > 0
+                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800 hover:bg-amber-100'
+                    : 'bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200/70 dark:border-indigo-800/60 hover:bg-indigo-100/70'
+                }`}
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>
+                  {bgAiStatus?.fixableCategoriesCount > 0
+                    ? `${bgAiStatus.fixableCategoriesCount} AI Category Fix${bgAiStatus.fixableCategoriesCount === 1 ? '' : 'es'}`
+                    : 'AI Sentinel Active'}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">

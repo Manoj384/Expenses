@@ -5,7 +5,11 @@ import { today, currentTime } from '../utils/dateUtils'
 import { Paperclip, FileText, Image as ImageIcon, X, UploadCloud, Camera, Sparkles, Clock, AlertTriangle, Mic, MicOff } from 'lucide-react'
 const ReceiptScannerModal = lazy(() => import('./ReceiptScannerModal'))
 import { hapticSuccess } from '../utils/haptics'
-import { guessCategory } from '../utils/statementParser'
+import {
+  inferLocalCategorySuggestion,
+  suggestCategoryWithAi,
+  learnNoteCategoryMapping,
+} from '../utils/categorySuggestionEngine'
 import { parseVoiceExpense } from '../utils/voiceNlpParser'
 import { enqueueOfflineMutation } from '../utils/offlineSyncQueue'
 import { recordTransactionAudit } from '../utils/txAuditLog'
@@ -40,6 +44,12 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
   const [voiceListening, setVoiceListening] = useState(false)
   const [voiceInput, setVoiceInput] = useState('')
   const [voiceFeedback, setVoiceFeedback] = useState('')
+  const [categorySuggestion, setCategorySuggestion] = useState(null)
+  const [suggestingWithAi, setSuggestingWithAi] = useState(false)
+  const [creatingSuggestedCat, setCreatingSuggestedCat] = useState(false)
+  const [dismissedSuggestionNote, setDismissedSuggestionNote] = useState('')
+  const manualCategoryPickedRef = useRef(Boolean(editData?.category_id))
+  const aiSuggestionAbortRef = useRef(null)
   const speechSupported =
     typeof window !== 'undefined' &&
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
@@ -80,10 +90,8 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
   })()
 
   const [form, setForm] = useState(() => {
-    let rememberedCat = ''
     let rememberedMethod = ''
     try {
-      rememberedCat = localStorage.getItem(LAST_CAT_KEY) || ''
       rememberedMethod = localStorage.getItem(LAST_METHOD_KEY) || ''
     } catch {}
 
@@ -97,7 +105,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
             return {
               type: parsed.type || 'expense',
               amount: parsed.amount || '',
-              category_id: parsed.category_id || rememberedCat || '',
+              category_id: parsed.category_id || '',
               payment_method_id: parsed.payment_method_id || rememberedMethod || '',
               note: parsed.note || '',
               date: parsed.date && parsed.date >= currentDay ? parsed.date : currentDay,
@@ -110,7 +118,7 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
     return {
       type:              effectiveInitialType,
       amount:            editData?.amount            ?? '',
-      category_id:       editData?.category_id       ?? rememberedCat,
+      category_id:       editData?.category_id       ?? '',
       payment_method_id: editData?.payment_method_id ?? rememberedMethod,
       note:              cleanInitialNote,
       date:              editData?.date              ?? today(),
@@ -207,26 +215,145 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
 
   const handleChange = (e) => {
     const { name, value } = e.target
-    setForm((prev) => {
-      let nextCatId = prev.category_id
-      if (name === 'note' && !prev.category_id && value && value.trim().length >= 3 && categories.length > 0) {
-        const guessed = guessCategory(value)
-        if (guessed?.category) {
-          const match = categories.find((c) =>
-            c.name.toLowerCase().includes(guessed.category.toLowerCase()) ||
-            guessed.category.toLowerCase().includes(c.name.toLowerCase())
-          )
-          if (match) nextCatId = match.id
-        }
-      }
 
+    if (name === 'category_id') {
+      manualCategoryPickedRef.current = Boolean(value)
+      setForm((prev) => ({
+        ...prev,
+        category_id: value,
+      }))
+      return
+    }
+
+    if (name === 'note') {
+      if (value !== dismissedSuggestionNote) {
+        setDismissedSuggestionNote('')
+      }
+      const localSuggestion = inferLocalCategorySuggestion({
+        note: value,
+        type: form.type,
+        categories,
+        userId: user?.id,
+      })
+      setCategorySuggestion(localSuggestion)
+
+      setForm((prev) => ({
+        ...prev,
+        note: value,
+        category_id:
+          !manualCategoryPickedRef.current && localSuggestion?.categoryId
+            ? localSuggestion.categoryId
+            : prev.category_id,
+      }))
+      return
+    }
+
+    setForm((prev) => {
       return {
         ...prev,
         [name]: value,
-        category_id: nextCatId,
-        ...(name === 'type' && ((value === 'income') !== (prev.type === 'income')) ? { category_id: '' } : {}),
+        ...(name === 'type' && ((value === 'income') !== (prev.type === 'income'))
+          ? { category_id: '' }
+          : {}),
       }
     })
+  }
+
+  // Background AI refinement when note has no strong local rule match (consented users only)
+  useEffect(() => {
+    if (aiSuggestionAbortRef.current) {
+      aiSuggestionAbortRef.current.abort()
+      aiSuggestionAbortRef.current = null
+    }
+
+    const cleanNote = String(form.note || '').trim()
+    if (editData || cleanNote.length < 4 || cleanNote === dismissedSuggestionNote) {
+      setSuggestingWithAi(false)
+      return undefined
+    }
+
+    const localCheck = inferLocalCategorySuggestion({
+      note: cleanNote,
+      type: form.type,
+      categories,
+      userId: user?.id,
+    })
+    if (localCheck) {
+      setCategorySuggestion(localCheck)
+      setSuggestingWithAi(false)
+      return undefined
+    }
+
+    let active = true
+    const timer = setTimeout(async () => {
+      if (!active) return
+      const controller = new AbortController()
+      aiSuggestionAbortRef.current = controller
+      setSuggestingWithAi(true)
+      try {
+        const aiRes = await suggestCategoryWithAi({
+          note: cleanNote,
+          type: form.type,
+          categories,
+          userId: user?.id,
+          signal: controller.signal,
+        })
+        if (!active || controller.signal.aborted) return
+        if (aiRes) {
+          setCategorySuggestion(aiRes)
+          if (!manualCategoryPickedRef.current && aiRes.categoryId) {
+            setForm((prev) => ({
+              ...prev,
+              category_id: prev.category_id || aiRes.categoryId,
+            }))
+          }
+        }
+      } finally {
+        if (active) setSuggestingWithAi(false)
+      }
+    }, 550)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+      if (aiSuggestionAbortRef.current) {
+        aiSuggestionAbortRef.current.abort()
+        aiSuggestionAbortRef.current = null
+      }
+    }
+  }, [form.note, form.type, categories, user?.id, editData, dismissedSuggestionNote])
+
+  const handleApplySuggestedCategory = async (suggestion) => {
+    if (!suggestion) return
+    if (suggestion.categoryId) {
+      manualCategoryPickedRef.current = true
+      setForm((prev) => ({ ...prev, category_id: suggestion.categoryId }))
+      return
+    }
+    if (!user?.id || !suggestion.suggestedCategoryName || creatingSuggestedCat) return
+    setCreatingSuggestedCat(true)
+    try {
+      const catType = form.type === 'income' ? 'income' : 'expense'
+      const { data: createdCat, error: createErr } = await supabase
+        .from('categories')
+        .insert({
+          user_id: user.id,
+          name: suggestion.suggestedCategoryName,
+          type: catType,
+        })
+        .select('id, name, type')
+        .single()
+      if (!createErr && createdCat) {
+        await loadCats()
+        manualCategoryPickedRef.current = true
+        setForm((prev) => ({ ...prev, category_id: createdCat.id }))
+        setCategorySuggestion((prev) =>
+          prev ? { ...prev, categoryId: createdCat.id, categoryName: createdCat.name, needsCreation: false } : prev
+        )
+      }
+    } finally {
+      setCreatingSuggestedCat(false)
+    }
   }
 
   // Inline duplicate transaction check before submission
@@ -528,7 +655,13 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
         })
         if (queued) {
           try {
-        if (form.category_id) localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+        if (form.category_id) {
+          localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+          const chosenCat = categories.find((c) => String(c.id) === String(form.category_id))
+          if (chosenCat && form.note?.trim()) {
+            learnNoteCategoryMapping(user?.id, form.note, chosenCat)
+          }
+        }
         if (form.payment_method_id) localStorage.setItem(LAST_METHOD_KEY, String(form.payment_method_id))
       } catch {}
 
@@ -688,7 +821,13 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
       }
 
       try {
-        if (form.category_id) localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+        if (form.category_id) {
+          localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+          const chosenCat = categories.find((c) => String(c.id) === String(form.category_id))
+          if (chosenCat && form.note?.trim()) {
+            learnNoteCategoryMapping(user?.id, form.note, chosenCat)
+          }
+        }
         if (form.payment_method_id) localStorage.setItem(LAST_METHOD_KEY, String(form.payment_method_id))
       } catch {}
 
@@ -728,7 +867,13 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
         })
         if (queued) {
           try {
-        if (form.category_id) localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+        if (form.category_id) {
+          localStorage.setItem(LAST_CAT_KEY, String(form.category_id))
+          const chosenCat = categories.find((c) => String(c.id) === String(form.category_id))
+          if (chosenCat && form.note?.trim()) {
+            learnNoteCategoryMapping(user?.id, form.note, chosenCat)
+          }
+        }
         if (form.payment_method_id) localStorage.setItem(LAST_METHOD_KEY, String(form.payment_method_id))
       } catch {}
 
@@ -848,8 +993,16 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
       {/* Category */}
       <div>
         <div className="flex items-center justify-between mb-1">
-          <label className="label mb-0" htmlFor="category_id">
-            Category {loadingCats && <span className="text-gray-400 text-xs ml-1">Loading...</span>}
+          <label className="label mb-0 flex items-center gap-1.5" htmlFor="category_id">
+            <span>Category</span>
+            {loadingCats && <span className="text-gray-400 text-xs">Loading...</span>}
+            {categorySuggestion?.categoryId &&
+              String(form.category_id) === String(categorySuggestion.categoryId) && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold normal-case tracking-normal">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  Suggested from note
+                </span>
+              )}
           </label>
           <button
             type="button"
@@ -1014,6 +1167,76 @@ export default function TransactionForm({ onSuccess, onCancel, editData = null, 
           placeholder="e.g. Swiggy order, Fuel at Shell, Amazon deal"
           maxLength={255}
         />
+
+        {/* Live Note-to-Category Suggestion Indicator */}
+        {(suggestingWithAi || (categorySuggestion && form.note !== dismissedSuggestionNote)) && (
+          <div
+            data-testid="note-category-suggestion"
+            className="mt-2 px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/30 flex items-center justify-between gap-2 text-xs"
+          >
+            {suggestingWithAi ? (
+              <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300">
+                <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
+                <span>Analyzing note to suggest category...</span>
+              </div>
+            ) : (
+              <>
+                <div className="min-w-0 flex items-start gap-2 text-indigo-900 dark:text-indigo-200">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="font-semibold leading-snug">
+                      Belongs to{' '}
+                      <span className="text-indigo-700 dark:text-indigo-300 underline decoration-indigo-300">
+                        {categorySuggestion.suggestedCategoryName}
+                      </span>
+                      {categorySuggestion.categoryId &&
+                        String(form.category_id) === String(categorySuggestion.categoryId) && (
+                          <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                            Selected
+                          </span>
+                        )}
+                    </p>
+                    {categorySuggestion.reason && (
+                      <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 truncate">
+                        {categorySuggestion.reason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {(!categorySuggestion.categoryId ||
+                    String(form.category_id) !== String(categorySuggestion.categoryId)) && (
+                    <button
+                      type="button"
+                      data-testid="apply-category-suggestion-btn"
+                      disabled={creatingSuggestedCat}
+                      onClick={() => handleApplySuggestedCategory(categorySuggestion)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    >
+                      {creatingSuggestedCat
+                        ? 'Creating...'
+                        : categorySuggestion.needsCreation
+                          ? `+ Create & Use`
+                          : `Apply`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Dismiss category suggestion"
+                    onClick={() => {
+                      setDismissedSuggestionNote(form.note)
+                      setCategorySuggestion(null)
+                    }}
+                    className="p-1 rounded-md text-indigo-500 hover:text-indigo-700 dark:hover:text-indigo-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bill Image / PDF Attachment Upload */}

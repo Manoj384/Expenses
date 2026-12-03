@@ -74,4 +74,19 @@ describe('backgroundAiReviewer', () => {
     expect(res.status).toBe('verified')
     expect(res.suggestedCategory).toBeUndefined()
   })
+
+  it('suggests categories for completely uncategorized transactions as well', () => {
+    const uncategorizedTx = {
+      id: 'tx-3',
+      type: 'expense',
+      amount: 320,
+      date: '2026-12-01',
+      note: 'Apollo Pharmacy medicine',
+      category_id: null,
+      categories: null,
+    }
+    const res = reviewTransaction(uncategorizedTx)
+    expect(res.status).toBe('suggest_fix')
+    expect(res.suggestedCategory).toBe('Health & Medical')
+  })
 })

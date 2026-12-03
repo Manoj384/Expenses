@@ -14,9 +14,11 @@ import {
   Clock,
   MoreVertical,
   Eye,
+  Sparkles,
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatCurrency'
 import { formatDate, formatTime } from '../utils/dateUtils'
+import { getTransactionAuditResult } from '../utils/backgroundAiReviewer'
 import ConfirmDialog from './ConfirmDialog'
 import EmptyState from './EmptyState'
 const ReceiptPreviewModal = lazy(() => import('./ReceiptPreviewModal'))
@@ -214,7 +216,19 @@ function SwipeableCard({ tx, MethodIcon, receipt, isPdf, onEdit, onDelete, onPre
         </div>
 
         <div className="flex items-center justify-between text-xs text-gray-500 dark:text-slate-400 mb-1">
-          <span className="font-semibold text-gray-800 dark:text-slate-200 text-sm">{tx.categories?.name || 'Uncategorized'}</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-semibold text-gray-800 dark:text-slate-200 text-sm truncate">{tx.categories?.name || 'Uncategorized'}</span>
+            {(() => {
+              const audit = getTransactionAuditResult(tx)
+              if (audit?.status !== 'suggest_fix' || !audit?.suggestedCategory) return null
+              return (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold shrink-0">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  {audit.suggestedCategory}
+                </span>
+              )
+            })()}
+          </div>
           <span className="flex items-center gap-1 font-medium">
             <span>{formatDate(tx.date)}</span>
             {(tx.time || tx.created_at || localStorage.getItem(`ft_tx_time_${tx.id}`)) && (
@@ -259,6 +273,13 @@ export default function TransactionList({ transactions, onEdit, onDelete }) {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const [previewReceipt, setPreviewReceipt] = useState(null)
+  const [, setAuditTick] = useState(0)
+
+  useEffect(() => {
+    const onAuditUpdate = () => setAuditTick((n) => n + 1)
+    window.addEventListener('ft-ai-audits-updated', onAuditUpdate)
+    return () => window.removeEventListener('ft-ai-audits-updated', onAuditUpdate)
+  }, [])
   const [viewMode, setViewMode] = useState(() => {
     try {
       return localStorage.getItem('ft_tx_view_mode') || 'table'
@@ -424,7 +445,19 @@ export default function TransactionList({ transactions, onEdit, onDelete }) {
                           {tx.type === 'savings' ? 'Transfer' : tx.type}
                         </span>
                       </td>
-                      <td className={`${isCompact ? 'py-2 px-3' : 'py-3 px-4'} text-gray-800 dark:text-slate-200 font-semibold whitespace-nowrap`}>{tx.categories?.name ?? '—'}</td>
+                      <td className={`${isCompact ? 'py-2 px-3' : 'py-3 px-4'} text-gray-800 dark:text-slate-200 font-semibold whitespace-nowrap`}>
+                        <div>{tx.categories?.name ?? '—'}</div>
+                        {(() => {
+                          const audit = getTransactionAuditResult(tx)
+                          if (audit?.status !== 'suggest_fix' || !audit?.suggestedCategory) return null
+                          return (
+                            <div className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                              <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                              <span>AI: {audit.suggestedCategory}</span>
+                            </div>
+                          )
+                        })()}
+                      </td>
                       <td className={`${isCompact ? 'py-2 px-3' : 'py-3 px-4'} text-gray-600 dark:text-slate-400 whitespace-nowrap`}>
                         {tx.payment_methods ? (
                           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-700 dark:text-slate-300 rounded-md text-xs font-medium">
