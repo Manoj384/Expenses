@@ -10,6 +10,7 @@ import {
 } from '../utils/loanConstants'
 import { calculateEmi, roundMoney, addPeriodToDueDate } from '../utils/loanCalculations'
 import { validateLoanDocumentFile } from '../utils/loanDocumentsStorage'
+import { ATTACHMENT_ACCEPT_ATTR, SUPPORTED_TYPES_LABEL } from '../../../utils/fileFormats'
 
 const EMPTY_FORM = () => ({
   loan_name: '',
@@ -496,9 +497,9 @@ export default function LoanFormModal({ isOpen, editingLoan, saving, onClose, on
                 <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 hover:border-indigo-400 cursor-pointer text-xs">
                   <span className="flex items-center gap-2 text-slate-600 dark:text-slate-300 truncate">
                     {agreementFile ? <FileText className="w-4 h-4 text-indigo-600" /> : <UploadCloud className="w-4 h-4 text-slate-400" />}
-                    {agreementFile ? agreementFile.name : 'PDF, JPG, PNG or WEBP (max 10 MB)'}
+                    {agreementFile ? agreementFile.name : SUPPORTED_TYPES_LABEL}
                   </span>
-                  <input type="file" accept=".pdf,image/jpeg,image/png,image/webp" onChange={handleFileChange} className="hidden" />
+                  <input type="file" accept={ATTACHMENT_ACCEPT_ATTR} onChange={handleFileChange} className="hidden" />
                   <span className="text-indigo-600 dark:text-indigo-400 font-semibold shrink-0">Browse</span>
                 </label>
               </div>

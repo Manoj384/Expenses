@@ -32,6 +32,8 @@ describe('Supabase Migrations RLS Completeness', () => {
     'loan_interest_history',
     'loan_documents',
     'loan_notes',
+    'vault_notes',
+    'vault_note_files',
   ]
 
   it('enables ROW LEVEL SECURITY on every user-owned financial table', () => {
@@ -118,5 +120,25 @@ describe('Supabase Migrations RLS Completeness', () => {
     expect(mig019).toContain('REVOKE ALL ON FUNCTION public.delete_protected_loan_document(uuid, text) FROM PUBLIC, anon')
     expect(mig019).toContain('GRANT EXECUTE ON FUNCTION public.delete_protected_loan_document(uuid, text) TO authenticated')
     expect(mig019).toContain('protected PDF/image attachment(s)')
+  })
+
+  it('secures 020 universal notes vault, multi-format 25MB buckets, and protected delete RPC', () => {
+    const mig020 = fs.readFileSync(path.join(migrationsDir, '020_universal_notes_vault.sql'), 'utf8')
+    expect(mig020).toContain("'notes-vault'")
+    expect(mig020).toContain('26214400')
+    expect(mig020).toContain('CREATE TABLE IF NOT EXISTS public.vault_notes')
+    expect(mig020).toContain('CREATE TABLE IF NOT EXISTS public.vault_note_files')
+    expect(mig020).toContain('ON DELETE RESTRICT')
+    expect(mig020).toContain('CREATE TRIGGER trg_protect_vault_files')
+    expect(mig020).toContain('REVOKE DELETE ON public.vault_note_files FROM authenticated, anon, PUBLIC;')
+    expect(mig020).toContain('CREATE OR REPLACE FUNCTION public.delete_protected_vault_file')
+    expect(mig020).toContain("<> 'DELETE'")
+    expect(mig020).toContain('REVOKE ALL ON FUNCTION public.delete_protected_vault_file(uuid, text) FROM PUBLIC, anon')
+    expect(mig020).toContain('GRANT EXECUTE ON FUNCTION public.delete_protected_vault_file(uuid, text) TO authenticated')
+    expect(mig020).not.toContain('rc.table_schema')
+
+    const mig021 = fs.readFileSync(path.join(migrationsDir, '021_vault_custom_categories.sql'), 'utf8')
+    expect(mig021).toContain('vault_notes_category_length_chk')
+    expect(mig021).toContain('BETWEEN 1 AND 60')
   })
 })

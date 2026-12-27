@@ -1,11 +1,25 @@
-import { useState, useMemo } from 'react'
-import { Plus, Trash2, Edit3, Link2, AlertCircle, X, UploadCloud, FileText, Image as ImageIcon, ExternalLink, Lock } from 'lucide-react'
+import { useState, useMemo, useEffect } from 'react'
+import { Plus, Trash2, Edit3, Eye, Link2, AlertCircle, X, UploadCloud, FileText, Image as ImageIcon, ExternalLink, Lock } from 'lucide-react'
 import { formatCurrency } from '../../../utils/formatCurrency'
 import { formatDate, today } from '../../../utils/dateUtils'
 import ConfirmDialog from '../../../components/ConfirmDialog'
 import { LOAN_EXPENSE_CATEGORIES, EXPENSE_PAYMENT_SOURCES, getPaymentSourceLabel } from '../utils/loanConstants'
 import { calculateLoanExpenseSummary, roundMoney } from '../utils/loanCalculations'
 import { validateLoanDocumentFile, createLoanDocumentSignedUrl } from '../utils/loanDocumentsStorage'
+import { ATTACHMENT_ACCEPT_ATTR, SUPPORTED_TYPES_LABEL, classifyFileKind } from '../../../utils/fileFormats'
+
+const LOAN_EXPENSE_PAYMENT_METHODS = [
+  'UPI',
+  'Bank Transfer (NEFT/RTGS/IMPS)',
+  'Net Banking',
+  'Credit Card',
+  'Debit Card',
+  'Auto-Debit / NACH',
+  'Cheque',
+  'Cash',
+  'Deducted from Disbursement',
+  'Other',
+]
 
 const EMPTY_EXPENSE = (loanId) => ({
   loan_id: loanId || '',
@@ -41,8 +55,35 @@ export default function LoanExpensesTab({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const [viewingExpense, setViewingExpense] = useState(null)
+  const [viewingReceiptUrl, setViewingReceiptUrl] = useState(null)
   const [receiptFile, setReceiptFile] = useState(null)
   const [tableError, setTableError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    setViewingReceiptUrl(null)
+    if (!viewingExpense?.receipt_path) return
+    createLoanDocumentSignedUrl(viewingExpense.receipt_path, 3600)
+      .then((url) => {
+        if (!cancelled) setViewingReceiptUrl(url)
+      })
+      .catch(() => {
+        if (!cancelled) setViewingReceiptUrl(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [viewingExpense?.receipt_path])
+
+  useEffect(() => {
+    if (!viewingExpense) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setViewingExpense(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [viewingExpense])
 
   const effectiveLoanId = selectedLoan?.id || filterLoanId
   const scopedExpenses = useMemo(
@@ -267,7 +308,12 @@ export default function LoanExpensesTab({
                   const loan = loans.find((l) => l.id === exp.loan_id)
                   const total = roundMoney(Number(exp.amount || 0) + Number(exp.tax_amount || 0))
                   return (
-                    <tr key={exp.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <tr
+                      key={exp.id}
+                      data-testid={`loan-expense-row-${exp.id}`}
+                      onClick={() => setViewingExpense(exp)}
+                      className="hover:bg-indigo-50/40 dark:hover:bg-slate-800/60 cursor-pointer transition-colors"
+                    >
                       <td className="py-2.5 px-3 whitespace-nowrap">{formatDate(exp.expense_date)}</td>
                       {!selectedLoan && <td className="py-2.5 px-3 font-medium truncate max-w-[140px]">{loan?.loan_name || '—'}</td>}
                       <td className="py-2.5 px-3">
@@ -276,7 +322,10 @@ export default function LoanExpensesTab({
                           {exp.receipt_path && (
                             <button
                               type="button"
-                              onClick={() => handleOpenReceipt(exp.receipt_path)}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleOpenReceipt(exp.receipt_path)
+                              }}
                               title="Open protected receipt image/PDF"
                               aria-label={`View receipt for ${exp.expense_category}`}
                               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold hover:bg-emerald-100 cursor-pointer"
@@ -301,10 +350,38 @@ export default function LoanExpensesTab({
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        <button type="button" onClick={() => openEdit(exp)} className="p-1.5 text-slate-400 hover:text-indigo-600 cursor-pointer" aria-label="Edit charge">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setViewingExpense(exp)
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                          aria-label="View charge details"
+                          title="View details"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openEdit(exp)
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                          aria-label="Edit charge"
+                        >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
-                        <button type="button" onClick={() => setDeleteTarget(exp)} className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer" aria-label="Delete charge">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDeleteTarget(exp)
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          aria-label="Delete charge"
+                        >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </td>
@@ -389,6 +466,31 @@ export default function LoanExpensesTab({
                   <input type="date" value={form.expense_date} onChange={(e) => setForm((p) => ({ ...p, expense_date: e.target.value }))} className="input-field text-sm" required />
                 </div>
                 <div>
+                  <label className="label">Payment Method</label>
+                  <select
+                    data-testid="loan-expense-payment-method"
+                    value={LOAN_EXPENSE_PAYMENT_METHODS.includes(form.payment_method) || !form.payment_method ? form.payment_method : 'Other'}
+                    onChange={(e) => setForm((p) => ({ ...p, payment_method: e.target.value }))}
+                    className="input-field text-sm"
+                  >
+                    <option value="">— Select payment method —</option>
+                    {LOAN_EXPENSE_PAYMENT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>{pm}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Transaction Reference #</label>
+                  <input
+                    type="text"
+                    data-testid="loan-expense-tx-ref"
+                    value={form.transaction_reference}
+                    onChange={(e) => setForm((p) => ({ ...p, transaction_reference: e.target.value }))}
+                    placeholder="UTR / Cheque / Receipt #"
+                    className="input-field text-sm"
+                  />
+                </div>
+                <div>
                   <label className="label">Paid To</label>
                   <input type="text" value={form.paid_to} onChange={(e) => setForm((p) => ({ ...p, paid_to: e.target.value }))} placeholder="Bank / Govt / Agency" className="input-field text-sm" />
                 </div>
@@ -403,8 +505,19 @@ export default function LoanExpensesTab({
                 </div>
               </div>
               <div>
-                <label className="label">Description / Reference</label>
+                <label className="label">Description</label>
                 <input type="text" value={form.description} onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} placeholder="e.g. Sanction processing fee + GST" className="input-field text-sm" />
+              </div>
+              <div>
+                <label className="label">Notes (Optional)</label>
+                <textarea
+                  rows={2}
+                  data-testid="loan-expense-notes"
+                  value={form.notes}
+                  onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Additional remark, bank officer name, or receipt detail..."
+                  className="input-field text-sm"
+                />
               </div>
 
               {/* Attach Receipt / Invoice Image or PDF */}
@@ -443,13 +556,13 @@ export default function LoanExpensesTab({
                       <UploadCloud className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                     <span className="truncate">
-                      {receiptFile ? receiptFile.name : 'Upload PDF, JPG, PNG or WEBP (max 10 MB)'}
+                      {receiptFile ? receiptFile.name : `Upload ${SUPPORTED_TYPES_LABEL}`}
                     </span>
                   </span>
                   <input
                     type="file"
                     data-testid="loan-expense-receipt-input"
-                    accept=".pdf,image/jpeg,image/png,image/webp"
+                    accept={ATTACHMENT_ACCEPT_ATTR}
                     onChange={handleReceiptChange}
                     className="hidden"
                   />
@@ -509,6 +622,160 @@ export default function LoanExpensesTab({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* View Loan Expense Card Popup */}
+      {viewingExpense && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="loan-expense-detail-modal"
+          onClick={() => setViewingExpense(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold uppercase">
+                    {viewingExpense.payment_status || 'paid'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold">
+                    {getPaymentSourceLabel(viewingExpense.payment_source)}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {viewingExpense.expense_category}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {loans.find((l) => l.id === viewingExpense.loan_id)?.loan_name || 'Loan'} • {formatDate(viewingExpense.expense_date)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingExpense(null)}
+                aria-label="Close charge card"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Base Amount</span>
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">{formatCurrency(viewingExpense.amount)}</span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                    Tax {viewingExpense.tax_pct ? `(${viewingExpense.tax_pct}%)` : ''}
+                  </span>
+                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200 tabular-nums">{formatCurrency(viewingExpense.tax_amount || 0)}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[11px] text-rose-600 dark:text-rose-400 block font-semibold">Total</span>
+                  <span className="text-base font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                    {formatCurrency(roundMoney(Number(viewingExpense.amount || 0) + Number(viewingExpense.tax_amount || 0)))}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Paid To</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5 block">{viewingExpense.paid_to || '—'}</span>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Payment Method</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5 block">{viewingExpense.payment_method || '—'}</span>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Reference #</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5 block">{viewingExpense.transaction_reference || '—'}</span>
+                </div>
+                <div className="p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Transactions Ledger</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5 block">
+                    {viewingExpense.transaction_id ? 'Linked (no double count)' : 'Standalone'}
+                  </span>
+                </div>
+              </div>
+
+              {(viewingExpense.description || viewingExpense.notes) && (
+                <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 space-y-1">
+                  {viewingExpense.description && (
+                    <p className="font-semibold text-slate-800 dark:text-slate-100">{viewingExpense.description}</p>
+                  )}
+                  {viewingExpense.notes && (
+                    <p className="text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{viewingExpense.notes}</p>
+                  )}
+                </div>
+              )}
+
+              {viewingExpense.receipt_path && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/20 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-200">
+                      <Lock className="w-3.5 h-3.5" /> Protected Receipt / Attachment
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenReceipt(viewingExpense.receipt_path)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" /> Open File
+                    </button>
+                  </div>
+                  {classifyFileKind(viewingExpense.receipt_path, '') === 'image' && viewingReceiptUrl && (
+                    <img
+                      src={viewingReceiptUrl}
+                      alt={`${viewingExpense.expense_category} receipt`}
+                      className="w-full max-h-56 object-contain rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingExpense
+                  setViewingExpense(null)
+                  setDeleteTarget(target)
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setViewingExpense(null)}
+                  className="btn-secondary text-xs px-4 py-2 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = viewingExpense
+                    setViewingExpense(null)
+                    openEdit(target)
+                  }}
+                  className="btn-primary text-xs px-4 py-2 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" /> Edit Charge
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ import { formatCurrency } from '../../../utils/formatCurrency'
 import { formatDate, today } from '../../../utils/dateUtils'
 import { DOCUMENT_TYPES, getDocumentTypeLabel } from '../utils/loanConstants'
 import { validateLoanDocumentFile, createLoanDocumentSignedUrl } from '../utils/loanDocumentsStorage'
+import { ATTACHMENT_ACCEPT_ATTR } from '../../../utils/fileFormats'
 import ProtectedDocumentDeleteModal from './ProtectedDocumentDeleteModal'
 
 export function InterestHistoryPanel({ loan, history = [], onRecordRateChange, onDeleteHistory }) {
@@ -181,7 +182,7 @@ export function LoanDocumentsPanel({ loan, documents = [], onUploadDocument, onD
             <label className="btn-primary text-xs px-3.5 py-2 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
               <UploadCloud className="w-3.5 h-3.5" />
               <span>{uploading ? 'Uploading...' : 'Upload'}</span>
-              <input type="file" accept=".pdf,image/jpeg,image/png,image/webp" onChange={handleUpload} disabled={uploading} className="hidden" />
+              <input type="file" accept={ATTACHMENT_ACCEPT_ATTR} onChange={handleUpload} disabled={uploading} className="hidden" />
             </label>
           </div>
         </div>

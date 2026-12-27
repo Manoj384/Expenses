@@ -600,8 +600,23 @@ test.describe('Loan Management Module End-to-End', () => {
     await expect(page.getByTestId('loan-total-borrowing-cost')).toContainText('30,44,800')
     await expect(page.getByTestId('loan-net-received')).toContainText('29,88,200')
 
-    // Verify Add Charge / Fee modal includes protected receipt image/PDF upload
+    // Click an expense row to pop up the Charge Detail Card modal
+    await page.getByTestId('loan-expense-row-exp-1').click()
+    const detailModal = page.getByTestId('loan-expense-detail-modal')
+    await expect(detailModal).toBeVisible()
+    await expect(detailModal).toContainText('Processing Fee')
+    await expect(detailModal).toContainText('11,800')
+    ensureScreenshotDir()
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/loan-expense-card-popup.png` })
+    await detailModal.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(detailModal).not.toBeVisible()
+
+    // Verify Add Charge / Fee modal includes payment method, reference #, notes, and protected receipt upload
     await page.getByTestId('add-loan-expense-btn').click()
+    await expect(page.getByTestId('loan-expense-payment-method')).toBeVisible()
+    await expect(page.getByTestId('loan-expense-tx-ref')).toBeVisible()
+    await expect(page.getByTestId('loan-expense-notes')).toBeVisible()
     await expect(page.getByTestId('loan-expense-receipt-input')).toBeAttached()
     await expect(page.getByText('Attach Receipt / Bill (Image or PDF)')).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()

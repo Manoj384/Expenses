@@ -19,6 +19,7 @@ const Dashboard    = lazy(() => import('./pages/Dashboard'))
 const Transactions = lazy(() => import('./pages/Transactions'))
 const LoanManagementPage = lazy(() => import('./pages/LoanManagementPage'))
 const LoanDetailsPage = lazy(() => import('./pages/LoanDetailsPage'))
+const NotesVaultPage = lazy(() => import('./pages/NotesVaultPage'))
 const PlanningPage = lazy(() => import('./pages/PlanningPage'))
 const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage'))
 const Reports      = lazy(() => import('./pages/Reports'))
@@ -68,6 +69,7 @@ function AppRoutes() {
         <Route path="/transactions"       element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
         <Route path="/loans"              element={<ProtectedRoute><LoanManagementPage /></ProtectedRoute>} />
         <Route path="/loans/:loanId"      element={<ProtectedRoute><LoanDetailsPage /></ProtectedRoute>} />
+        <Route path="/notes"              element={<ProtectedRoute><NotesVaultPage /></ProtectedRoute>} />
         <Route path="/planning"           element={<ProtectedRoute><PlanningPage /></ProtectedRoute>} />
         <Route path="/investments"        element={<ProtectedRoute><InvestmentsPage /></ProtectedRoute>} />
         <Route path="/reports"            element={<ProtectedRoute><Reports /></ProtectedRoute>} />

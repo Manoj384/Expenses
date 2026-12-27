@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { formatDate } from '../../../utils/dateUtils'
 import { validateLoanDocumentFile, createLoanDocumentSignedUrl } from '../utils/loanDocumentsStorage'
+import { ATTACHMENT_ACCEPT_ATTR, SUPPORTED_TYPES_LABEL, classifyFileKind, getFileKindMeta, formatFileSize } from '../../../utils/fileFormats'
 import {
   LOAN_NOTE_CATEGORIES,
   getNoteCategoryMeta,
@@ -33,16 +34,10 @@ import {
 } from '../utils/loanNotesAssistant'
 import ProtectedDocumentDeleteModal from './ProtectedDocumentDeleteModal'
 
-function formatFileSize(bytes) {
-  const n = Number(bytes || 0)
-  if (n <= 0) return ''
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
 function AttachmentThumbnail({ doc, onOpen, onRequestDelete }) {
-  const isImage = String(doc.mime_type || '').startsWith('image/')
+  const kind = classifyFileKind(doc.document_name, doc.mime_type)
+  const kindMeta = getFileKindMeta(kind)
+  const isImage = kind === 'image'
   const [signedUrl, setSignedUrl] = useState(null)
 
   useEffect(() => {
@@ -73,9 +68,11 @@ function AttachmentThumbnail({ doc, onOpen, onRequestDelete }) {
         ) : isImage ? (
           <ImageIcon className="w-7 h-7 text-indigo-500" />
         ) : (
-          <div className="flex flex-col items-center gap-1 text-rose-600 dark:text-rose-400">
+          <div className="flex flex-col items-center gap-1 text-slate-600 dark:text-slate-300">
             <FileText className="w-7 h-7" />
-            <span className="text-[10px] font-bold uppercase tracking-wider">PDF</span>
+            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${kindMeta.badgeClass}`}>
+              {kindMeta.label}
+            </span>
           </div>
         )}
         <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-600/90 text-white text-[9px] font-bold shadow-xs">
@@ -87,7 +84,7 @@ function AttachmentThumbnail({ doc, onOpen, onRequestDelete }) {
         <div className="min-w-0">
           <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">{doc.document_name}</p>
           <p className="text-[10px] text-slate-500 dark:text-slate-400">
-            {isImage ? 'Image' : 'PDF'} {formatFileSize(doc.file_size) ? `• ${formatFileSize(doc.file_size)}` : ''}
+            {kindMeta.label} {formatFileSize(doc.file_size) ? `• ${formatFileSize(doc.file_size)}` : ''}
           </p>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -625,7 +622,7 @@ export default function LoanNotesTab({
                 <input
                   type="file"
                   multiple
-                  accept=".pdf,image/jpeg,image/png,image/webp"
+                  accept={ATTACHMENT_ACCEPT_ATTR}
                   data-testid="loan-note-file-input"
                   onChange={(e) => {
                     queueSelectedFiles(e.target.files)
@@ -636,7 +633,7 @@ export default function LoanNotesTab({
               </label>
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              PDF, JPG, PNG or WEBP (max 10 MB each) • Stored permanently with delete lock
+              {SUPPORTED_TYPES_LABEL} • Stored permanently with delete lock
             </p>
 
             {queuedFiles.length > 0 && (

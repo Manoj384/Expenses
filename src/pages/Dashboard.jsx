@@ -24,7 +24,6 @@ import {
   endOfMonth,
   isOverdue,
   daysUntil,
-  lastNMonths,
   monthLabel,
 } from '../utils/dateUtils'
 import { frequencyLabel } from '../utils/sipUtils'
@@ -42,6 +41,7 @@ import {
   Mic,
   Calendar,
   SlidersHorizontal,
+  Landmark,
 } from 'lucide-react'
 
 const TYPE_STYLES = {
@@ -62,10 +62,25 @@ const DATE_PRESETS = [
   { id: 'custom', label: 'Custom' },
 ]
 
+function buildMonthsEndingAt(count, anchorYear, anchorMonth1Indexed) {
+  const list = []
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const dt = new Date(anchorYear, anchorMonth1Indexed - 1 - i, 1)
+    list.push({ year: dt.getFullYear(), month: dt.getMonth() + 1 })
+  }
+  return list
+}
+
+function getCurrentYearMonth() {
+  const n = new Date()
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`
+}
+
 const WIDGET_PREFS_KEY = 'ft_dashboard_widgets_v1'
 const DEFAULT_WIDGETS = {
   cashflowChart: true,
   expenseBreakdown: true,
+  loansSummary: true,
   recentTransactions: true,
   upcomingPayments: true,
   budgetOverview: true,
@@ -73,8 +88,9 @@ const DEFAULT_WIDGETS = {
 }
 
 const WIDGET_LABELS = [
-  { key: 'cashflowChart', label: '6-Month Cashflow Trend' },
+  { key: 'cashflowChart', label: 'Cashflow Trend' },
   { key: 'expenseBreakdown', label: 'Expenses by Category' },
+  { key: 'loansSummary', label: 'Loans Overview' },
   { key: 'recentTransactions', label: 'Recent Transactions' },
   { key: 'upcomingPayments', label: 'Upcoming Commitments' },
   { key: 'budgetOverview', label: 'Budget Overview' },
@@ -92,6 +108,8 @@ export default function Dashboard() {
   const [error, setError] = useState('')
 
   const [datePreset, setDatePreset] = useState('this_month')
+  const [selectedMonth, setSelectedMonth] = useState(() => getCurrentYearMonth())
+  const [trendRangeOverride, setTrendRangeOverride] = useState(null) // null = auto-follow datePreset
   const [autoDetectedPreset, setAutoDetectedPreset] = useState(false)
   const [customStart, setCustomStart] = useState(() => startOfMonth())
   const [customEnd, setCustomEnd] = useState(() => endOfMonth())
@@ -113,6 +131,8 @@ export default function Dashboard() {
   const [recentTxns, setRecentTxns] = useState([])
   const [upcomingSips, setUpcomingSips] = useState([])
   const [debtsList, setDebtsList] = useState([])
+  const [loansList, setLoansList] = useState([])
+  const [upcomingLoanEmis, setUpcomingLoanEmis] = useState([])
   const [budgetsList, setBudgetsList] = useState([])
   const [billsList, setBillsList] = useState([])
   const [rpcPeriodSummary, setRpcPeriodSummary] = useState(null)
@@ -155,6 +175,8 @@ export default function Dashboard() {
         catRes,
         budgetRes,
         billRes,
+        loansRes,
+        loanInstallmentsRes,
       } = await fetchDashboardWorkspaceData(user.id)
 
       if (trendTxRes.error) throw trendTxRes.error
@@ -186,6 +208,12 @@ export default function Dashboard() {
       setUpcomingSips(upcomingRes.data || [])
       setBudgetsList(!budgetRes.error && Array.isArray(budgetRes.data) ? budgetRes.data : [])
       setBillsList(!billRes.error && Array.isArray(billRes.data) ? billRes.data : [])
+      setLoansList(loansRes && !loansRes.error && Array.isArray(loansRes.data) ? loansRes.data : [])
+      setUpcomingLoanEmis(
+        loanInstallmentsRes && !loanInstallmentsRes.error && Array.isArray(loanInstallmentsRes.data)
+          ? loanInstallmentsRes.data
+          : []
+      )
 
       const curStart = startOfMonth()
       const curEnd = endOfMonth()
@@ -221,6 +249,12 @@ export default function Dashboard() {
     const y = now.getFullYear()
     const m = now.getMonth()
 
+    if (datePreset === 'picked_month' && /^\d{4}-\d{2}$/.test(selectedMonth)) {
+      const [py, pm] = selectedMonth.split('-').map(Number)
+      const s = new Date(py, pm - 1, 1)
+      const e = new Date(py, pm, 0)
+      return { start: fmtDateYmd(s), end: fmtDateYmd(e), label: monthLabel(py, pm) }
+    }
     if (datePreset === 'this_month') {
       return { start: startOfMonth(), end: endOfMonth(), label: 'This Month' }
     }
@@ -247,7 +281,7 @@ export default function Dashboard() {
       end: customEnd || endOfMonth(),
       label: 'Custom',
     }
-  }, [datePreset, customStart, customEnd])
+  }, [datePreset, selectedMonth, customStart, customEnd])
 
   // Fetch exact server-side aggregates via SECURITY INVOKER RPC (falls back silently if migration 014 is pending)
   const fetchRpcSummaries = useCallback(async () => {
@@ -379,9 +413,55 @@ export default function Dashboard() {
       .slice(0, 6)
   }, [rpcPeriodSummary, periodTxns, categories])
 
-  // 6-Month Historical Cashflow Trends
+  // Dynamic Cashflow Trend — reacts cleanly to datePreset, month picker & 1M/3M/6M/12M toggle
+  const effectiveTrendMode = useMemo(() => {
+    if (trendRangeOverride) return trendRangeOverride
+    if (datePreset === 'this_month' || datePreset === 'last_month' || datePreset === 'picked_month') return '1m'
+    if (datePreset === '3_months') return '3m'
+    if (datePreset === '6_months') return '6m'
+    if (datePreset === 'all_time') return '12m'
+    return '6m'
+  }, [trendRangeOverride, datePreset])
+
   const historicalTrends = useMemo(() => {
-    const months = lastNMonths(6)
+    const now = new Date()
+    let anchorYear = now.getFullYear()
+    let anchorMonth = now.getMonth() + 1
+
+    if (datePreset === 'last_month') {
+      const lm = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+      anchorYear = lm.getFullYear()
+      anchorMonth = lm.getMonth() + 1
+    } else if (datePreset === 'picked_month' && /^\d{4}-\d{2}$/.test(selectedMonth)) {
+      const [py, pm] = selectedMonth.split('-').map(Number)
+      anchorYear = py
+      anchorMonth = pm
+    }
+
+    // Single-month view: show weekly cashflow buckets (Wk 1–Wk 5) inside that exact month
+    if (effectiveTrendMode === '1m') {
+      const ymPrefix = `${anchorYear}-${String(anchorMonth).padStart(2, '0')}`
+      const weeks = [
+        { month: 'Wk 1 (1–7)', income: 0, expense: 0 },
+        { month: 'Wk 2 (8–14)', income: 0, expense: 0 },
+        { month: 'Wk 3 (15–21)', income: 0, expense: 0 },
+        { month: 'Wk 4 (22–28)', income: 0, expense: 0 },
+        { month: 'Wk 5 (29+)', income: 0, expense: 0 },
+      ]
+      for (const tx of allTxns) {
+        if (!tx.date || !String(tx.date).startsWith(ymPrefix)) continue
+        const day = Math.max(1, parseInt(String(tx.date).slice(8, 10), 10) || 1)
+        const wIdx = Math.min(4, Math.floor((day - 1) / 7))
+        const flowType = classifyTransactionType(tx, categories)
+        const amt = Number(tx.amount || 0)
+        if (flowType === 'OPERATING_INCOME') weeks[wIdx].income += amt
+        else if (flowType === 'OPERATING_EXPENSE') weeks[wIdx].expense += amt
+      }
+      return weeks
+    }
+
+    const monthCount = effectiveTrendMode === '3m' ? 3 : effectiveTrendMode === '12m' ? 12 : 6
+    const months = buildMonthsEndingAt(monthCount, anchorYear, anchorMonth)
     const buckets = {}
     months.forEach((m) => {
       const key = `${m.year}-${String(m.month).padStart(2, '0')}`
@@ -390,7 +470,7 @@ export default function Dashboard() {
 
     for (const tx of allTxns) {
       if (!tx.date) continue
-      const key = tx.date.slice(0, 7)
+      const key = String(tx.date).slice(0, 7)
       if (!buckets[key]) continue
       const flowType = classifyTransactionType(tx, categories)
       const amt = Number(tx.amount || 0)
@@ -402,7 +482,18 @@ export default function Dashboard() {
     }
 
     return Object.values(buckets)
-  }, [allTxns, categories])
+  }, [allTxns, categories, datePreset, selectedMonth, effectiveTrendMode])
+
+  const loanTotals = useMemo(() => {
+    const outstanding = loansList.reduce((s, l) => s + Number(l.current_principal || 0), 0)
+    const monthlyEmi = loansList.reduce((s, l) => s + Number(l.emi_amount || 0), 0)
+    return {
+      count: loansList.length,
+      outstanding,
+      monthlyEmi,
+      nextEmi: upcomingLoanEmis[0] || null,
+    }
+  }, [loansList, upcomingLoanEmis])
 
   const debtSummary = useMemo(
     () => calculateDebtSummary(debtsList),
@@ -497,9 +588,20 @@ export default function Dashboard() {
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => setDatePreset(preset.id)}
+                    onClick={() => {
+                      setDatePreset(preset.id)
+                      setTrendRangeOverride(null)
+                      if (preset.id === 'this_month') {
+                        setSelectedMonth(getCurrentYearMonth())
+                      } else if (preset.id === 'last_month') {
+                        const lm = new Date()
+                        lm.setDate(1)
+                        lm.setMonth(lm.getMonth() - 1)
+                        setSelectedMonth(`${lm.getFullYear()}-${String(lm.getMonth() + 1).padStart(2, '0')}`)
+                      }
+                    }}
                     aria-pressed={datePreset === preset.id}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       datePreset === preset.id
                         ? 'bg-slate-900 text-white dark:bg-blue-600'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -509,6 +611,21 @@ export default function Dashboard() {
                   </button>
                 ))}
               </div>
+
+              <input
+                type="month"
+                data-testid="dashboard-month-picker"
+                value={selectedMonth}
+                onChange={(e) => {
+                  if (!e.target.value) return
+                  setSelectedMonth(e.target.value)
+                  setDatePreset('picked_month')
+                  setTrendRangeOverride(null)
+                }}
+                aria-label="Select dashboard month"
+                title="Jump directly to a specific month"
+                className="input-field py-1 px-2 text-xs w-auto"
+              />
 
               {datePreset === 'custom' && (
                 <div className="flex items-center gap-1.5 text-xs">
@@ -690,26 +807,112 @@ export default function Dashboard() {
             </div>
           )}
 
+          {/* Loans Overview Strip */}
+          {widgetPrefs.loansSummary && (
+            <section className="card mb-5 p-4 sm:p-5" aria-label="Loans overview" data-testid="dashboard-loans-section">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+                    <Landmark className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">Loans Overview</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Active loan principal, monthly EMIs &amp; next installment due
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 text-xs font-semibold">
+                  <Link to="/loans?tab=schedule" className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400">
+                    EMI Schedule
+                  </Link>
+                  <Link to="/loans" className="text-indigo-700 dark:text-indigo-400 hover:underline">
+                    Manage Loans →
+                  </Link>
+                </div>
+              </div>
+
+              {loanTotals.count === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No active loans tracked yet.{' '}
+                  <Link to="/loans" className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                    Add your first loan
+                  </Link>{' '}
+                  to monitor EMI schedules, fees, and prepayments here.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 block">Active Loans</span>
+                    <span className="text-base font-bold text-slate-900 dark:text-white tabular-nums mt-0.5 block">{loanTotals.count}</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 block">Outstanding Principal</span>
+                    <span className="text-base font-bold text-indigo-700 dark:text-indigo-400 tabular-nums mt-0.5 block">{formatCurrency(loanTotals.outstanding)}</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 block">Monthly EMI</span>
+                    <span className="text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums mt-0.5 block">{formatCurrency(loanTotals.monthlyEmi)}</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 block">Next EMI Due</span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 block tabular-nums">
+                      {loanTotals.nextEmi
+                        ? `${formatDate(loanTotals.nextEmi.due_date)} · ${formatCurrency(loanTotals.nextEmi.emi_amount)}`
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* TIER 2: 2-Column Visual Analytics (7-col Bar Chart + 5-col Category Rose Progress Bars) */}
           {(widgetPrefs.cashflowChart || widgetPrefs.expenseBreakdown) && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-5">
               {widgetPrefs.cashflowChart && (
                 <div className={`card flex flex-col justify-between ${widgetPrefs.expenseBreakdown ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div>
-                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                        6-Month Cashflow Trend
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white" data-testid="dashboard-cashflow-title">
+                        Cashflow Trend
                       </h2>
                       <p className="text-xs text-slate-600 dark:text-slate-400">
-                        Income vs living operating expenses
+                        {effectiveTrendMode === '1m'
+                          ? `Weekly breakdown · ${activeDateRange.label}`
+                          : `${effectiveTrendMode.toUpperCase()} income vs living operating expenses`}
                       </p>
                     </div>
-                    <Link
-                      to="/reports"
-                      className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                    >
-                      <BarChart3 className="h-3.5 w-3.5" /> Reports
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200/70 dark:border-slate-700" role="group" aria-label="Cashflow trend range">
+                        {[
+                          { id: '1m', label: '1M' },
+                          { id: '3m', label: '3M' },
+                          { id: '6m', label: '6M' },
+                          { id: '12m', label: '12M' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setTrendRangeOverride(opt.id)}
+                            aria-pressed={effectiveTrendMode === opt.id}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                              effectiveTrendMode === opt.id
+                                ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-2xs'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <Link
+                        to="/reports"
+                        className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        <BarChart3 className="h-3.5 w-3.5" /> Reports
+                      </Link>
+                    </div>
                   </div>
                   <Suspense fallback={<div className="h-[260px] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />}>
                     <IncomeExpenseBarChart data={historicalTrends} />
@@ -883,10 +1086,16 @@ export default function Dashboard() {
                         Upcoming Commitments
                       </h2>
                       <p className="text-xs text-slate-600 dark:text-slate-400">
-                        SIPs &amp; active loan EMIs
+                        Loan EMIs, SIPs, debts &amp; bills
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
+                      <Link
+                        to="/loans?tab=schedule"
+                        className="text-xs text-indigo-700 dark:text-indigo-400 hover:underline font-semibold"
+                      >
+                        Loans ({upcomingLoanEmis.length})
+                      </Link>
                       <Link
                         to="/investments?tab=sips"
                         className="text-xs text-blue-700 dark:text-blue-400 hover:underline font-semibold"
@@ -902,13 +1111,42 @@ export default function Dashboard() {
                     </div>
                   </div>
 
-                  {upcomingSips.length === 0 && activeDebts.length === 0 && pendingBills.length === 0 ? (
+                  {upcomingLoanEmis.length === 0 && upcomingSips.length === 0 && activeDebts.length === 0 && pendingBills.length === 0 ? (
                     <EmptyState
                       title="No upcoming commitments"
                       description="Add recurring SIP schedules, bills, or loan EMIs to track due dates."
                     />
                   ) : (
                     <div className="space-y-2.5">
+                      {upcomingLoanEmis.slice(0, 3).map((inst) => {
+                        const loanObj = loansList.find((l) => l.id === inst.loan_id)
+                        const days = daysUntil(inst.due_date)
+                        return (
+                          <Link
+                            key={`loan-emi-${inst.id}`}
+                            to={inst.loan_id ? `/loans/${inst.loan_id}?tab=schedule` : '/loans?tab=schedule'}
+                            className="flex items-center justify-between p-3 rounded-xl border border-indigo-200/70 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/25 hover:border-indigo-300 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900 text-indigo-800 dark:text-indigo-300">
+                                  LOAN EMI
+                                </span>
+                                <p className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
+                                  {loanObj?.loan_name || 'Loan'} #{inst.installment_number}
+                                </p>
+                              </div>
+                              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                                {formatDate(inst.due_date)}
+                                {days !== null && ` · ${days === 0 ? 'Due Today' : `in ${days}d`}`}
+                              </p>
+                            </div>
+                            <p className="font-bold text-sm text-indigo-800 dark:text-indigo-300 tabular-nums flex-shrink-0 ml-3">
+                              {formatCurrency(inst.emi_amount)}
+                            </p>
+                          </Link>
+                        )
+                      })}
                       {upcomingSips.slice(0, 4).map((sip, idx) => {
                         const overdue = isOverdue(sip.next_due_date)
                         const days = daysUntil(sip.next_due_date)

@@ -13,6 +13,7 @@ vi.mock('../../../../lib/supabaseClient', () => ({
           return chain
         },
         eq() { return chain },
+        neq() { return chain },
         gte() { return chain },
         order() { return chain },
         limit() { return Promise.resolve({ data: [], error: null, count: 0 }) },

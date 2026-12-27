@@ -12,7 +12,8 @@ function fmtYmd(d) {
  */
 export async function fetchDashboardWorkspaceData(userId) {
   const now = new Date()
-  const sixMonthsStart = fmtYmd(new Date(now.getFullYear(), now.getMonth() - 5, 1))
+  const twelveMonthsStart = fmtYmd(new Date(now.getFullYear(), now.getMonth() - 11, 1))
+  const todayYmd = fmtYmd(now)
 
   const [
     sipRes,
@@ -25,6 +26,8 @@ export async function fetchDashboardWorkspaceData(userId) {
     assetRes,
     budgetRes,
     billRes,
+    loansRes,
+    loanInstallmentsRes,
   ] = await Promise.all([
     supabase
       .from('sips')
@@ -59,15 +62,15 @@ export async function fetchDashboardWorkspaceData(userId) {
       .eq('user_id', userId)
       .order('current_value', { ascending: false }),
 
-    // Bounded 6-month window for the 6-Month Cashflow Trend & fallback local calculations
+    // Bounded 12-month window for Cashflow Trend (1M/3M/6M/12M) & fallback local calculations
     supabase
       .from('transactions')
       .select('id, type, amount, note, date, category_id')
       .eq('user_id', userId)
-      .gte('date', sixMonthsStart)
+      .gte('date', twelveMonthsStart)
       .order('date', { ascending: false })
       .order('created_at', { ascending: false })
-      .limit(1000),
+      .limit(2000),
 
     supabase
       .from('categories')
@@ -88,6 +91,23 @@ export async function fetchDashboardWorkspaceData(userId) {
       .from('bills')
       .select('id, name, amount, due_day, is_paid')
       .eq('user_id', userId),
+
+    supabase
+      .from('loans')
+      .select('id, loan_name, lender_name, loan_type, current_principal, emi_amount, due_day, status')
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .order('current_principal', { ascending: false }),
+
+    supabase
+      .from('loan_installments')
+      .select('id, loan_id, installment_number, due_date, emi_amount, payment_status')
+      .eq('user_id', userId)
+      .neq('payment_status', 'paid')
+      .neq('payment_status', 'skipped')
+      .gte('due_date', todayYmd)
+      .order('due_date', { ascending: true })
+      .limit(6),
   ])
 
   return {
@@ -101,6 +121,8 @@ export async function fetchDashboardWorkspaceData(userId) {
     assetRes,
     budgetRes,
     billRes,
+    loansRes,
+    loanInstallmentsRes,
   }
 }
 

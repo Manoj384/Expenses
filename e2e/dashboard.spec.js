@@ -153,4 +153,19 @@ test.describe('Dashboard & Core Visual Components', () => {
     await expect(page.getByRole('button', { name: /Speak to add transaction|Stop voice input/i })).toBeVisible()
     await expect(page.getByLabel(/Voice transcript or natural phrase/i)).toBeVisible()
   })
+
+  test('renders Cashflow Trend with month picker, updates on Last Month / 3 Months, and shows Loans Overview', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('dashboard-loans-section')).toBeVisible()
+    await expect(page.getByTestId('dashboard-cashflow-title')).toHaveText('Cashflow Trend')
+    await expect(page.getByTestId('dashboard-month-picker')).toBeVisible()
+
+    // Click Last Month -> Cashflow Trend subtitle switches to Last Month weekly view
+    await page.getByRole('button', { name: 'Last Month' }).click()
+    await expect(page.getByText(/Weekly breakdown · Last Month/i)).toBeVisible()
+
+    // Click 3 Months -> Cashflow Trend switches to 3M view
+    await page.getByRole('button', { name: '3 Months' }).click()
+    await expect(page.getByText(/3M income vs living operating expenses/i)).toBeVisible()
+  })
 })
