@@ -33,6 +33,7 @@ import {
   inferNoteCategoryFromText,
 } from '../utils/loanNotesAssistant'
 import ProtectedDocumentDeleteModal from './ProtectedDocumentDeleteModal'
+import OptimizeImagesToggle from '../../../components/OptimizeImagesToggle'
 
 function AttachmentThumbnail({ doc, onOpen, onRequestDelete }) {
   const kind = classifyFileKind(doc.document_name, doc.mime_type)
@@ -675,10 +676,13 @@ export default function LoanNotesTab({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
-              <input type="checkbox" checked={isPinned} onChange={(e) => setIsPinned(e.target.checked)} className="rounded border-slate-300 text-indigo-600" />
-              <Pin className="w-3.5 h-3.5" /> Pin note to top
-            </label>
+            <div className="flex flex-col gap-2">
+              <OptimizeImagesToggle />
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={isPinned} onChange={(e) => setIsPinned(e.target.checked)} className="rounded border-slate-300 text-indigo-600" />
+                <Pin className="w-3.5 h-3.5" /> Pin note to top
+              </label>
+            </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setComposerOpen(false)} disabled={saving} className="btn-secondary text-xs px-4 py-2 cursor-pointer">
                 Cancel

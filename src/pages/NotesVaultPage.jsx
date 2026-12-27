@@ -45,6 +45,8 @@ import {
   inferNoteFromFilename,
 } from '../features/loans/utils/loanNotesAssistant'
 import ProtectedDocumentDeleteModal from '../features/loans/components/ProtectedDocumentDeleteModal'
+import OptimizeImagesToggle from '../components/OptimizeImagesToggle'
+import { formatSavingsSummary } from '../utils/imageOptimizer'
 import {
   fetchNotesVaultData,
   saveVaultNoteWithFiles,
@@ -367,7 +369,7 @@ export default function NotesVaultPage() {
     setFormError('')
     try {
       const tags = [...new Set(tagsText.split(',').map((t) => t.trim()).filter(Boolean))].slice(0, 10)
-      await saveVaultNoteWithFiles({
+      const { optimizationResults } = await saveVaultNoteWithFiles({
         userId: user.id,
         editNoteId: editingNote?.id || null,
         payload: {
@@ -380,9 +382,10 @@ export default function NotesVaultPage() {
         },
         files: queuedFiles,
       })
+      const savingsMsg = formatSavingsSummary(optimizationResults)
       toast.success(
         queuedFiles.length > 0
-          ? `Note saved with ${queuedFiles.length} protected file(s).`
+          ? `Note saved with ${queuedFiles.length} protected file(s)${savingsMsg ? ` · ${savingsMsg}` : ''}.`
           : editingNote
             ? 'Note updated safely (existing files preserved).'
             : 'Note saved to vault.'
@@ -695,10 +698,13 @@ export default function NotesVaultPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
-                <input type="checkbox" checked={isPinned} onChange={(e) => setIsPinned(e.target.checked)} className="rounded border-slate-300 text-indigo-600" />
-                <Pin className="w-3.5 h-3.5" /> Pin to top
-              </label>
+              <div className="flex flex-col gap-2">
+                <OptimizeImagesToggle />
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input type="checkbox" checked={isPinned} onChange={(e) => setIsPinned(e.target.checked)} className="rounded border-slate-300 text-indigo-600" />
+                  <Pin className="w-3.5 h-3.5" /> Pin to top
+                </label>
+              </div>
               <div className="flex gap-2">
                 <button type="button" onClick={() => setComposerOpen(false)} disabled={saving} className="btn-secondary text-xs px-4 py-2 cursor-pointer">Cancel</button>
                 <button type="submit" disabled={saving} data-testid="vault-note-submit-btn" className="btn-primary text-xs px-5 py-2 cursor-pointer">

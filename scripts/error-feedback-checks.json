@@ -1,0 +1,105 @@
+[
+  {
+    "id": "ERR-001",
+    "title": "No unescaped % in PL/pgSQL RAISE EXCEPTION in 018_loan_management.sql",
+    "status": "FIXED",
+    "type": "forbid_regex",
+    "files": ["supabase/migrations/018_loan_management.sql"],
+    "pattern": "0% and 100%"
+  },
+  {
+    "id": "ERR-002",
+    "title": "No invalid rc.table_schema in SQL migrations (use rc.constraint_schema)",
+    "status": "FIXED",
+    "type": "forbid_regex_dir",
+    "dir": "supabase/migrations",
+    "ext": ".sql",
+    "pattern": "rc\\.table_schema"
+  },
+  {
+    "id": "ERR-003",
+    "title": "Word-boundary safe EMI matching in loanNotesAssistant.js",
+    "status": "FIXED",
+    "type": "require_regex",
+    "file": "src/features/loans/utils/loanNotesAssistant.js",
+    "pattern": "\\\\b\\([^)]*emi[^)]*\\)\\\\b"
+  },
+  {
+    "id": "ERR-004",
+    "title": "No mismatched ConfirmDialog props (onClose / confirmLabel / bare danger)",
+    "status": "FIXED",
+    "type": "custom_confirm_dialog"
+  },
+  {
+    "id": "ERR-005",
+    "title": "No secrets.* referenced inside GitHub Actions job-level if:",
+    "status": "FIXED",
+    "type": "forbid_regex_dir",
+    "dir": ".github/workflows",
+    "ext": ".yml",
+    "pattern": "^\\s*if:.*secrets\\."
+  },
+  {
+    "id": "ERR-006",
+    "title": "Migration 011 guards emc_documents & emc_test_runs with to_regclass()",
+    "status": "FIXED",
+    "type": "require_regex",
+    "file": "supabase/migrations/011_phase1_security_hardening.sql",
+    "pattern": "to_regclass\\('public\\.emc_documents'\\)\\s+IS\\s+NOT\\s+NULL"
+  },
+  {
+    "id": "ERR-007",
+    "title": "Dashboard Cashflow Trend must not be hardcoded to lastNMonths(6)",
+    "status": "FIXED",
+    "type": "forbid_regex",
+    "files": ["src/pages/Dashboard.jsx"],
+    "pattern": "lastNMonths\\(6\\)"
+  },
+  {
+    "id": "ERR-008",
+    "title": "Loan Expenses modal includes Payment Method & Transaction Reference # inputs",
+    "status": "FIXED",
+    "type": "require_regex",
+    "file": "src/features/loans/components/LoanExpensesTab.jsx",
+    "pattern": "loan-expense-payment-method[\\s\\S]*loan-expense-tx-ref"
+  },
+  {
+    "id": "ERR-009",
+    "title": "Dashboard Cashflow Trend range toggle maintains WCAG AA contrast (text-slate-600)",
+    "status": "FIXED",
+    "type": "forbid_regex",
+    "files": ["src/pages/Dashboard.jsx"],
+    "pattern": "text-slate-500 dark:text-slate-400 hover:text-slate-900"
+  },
+  {
+    "id": "ERR-010",
+    "title": "Playwright mock auth helper closes Realtime WebSockets to avoid MalformedJWT",
+    "status": "FIXED",
+    "type": "require_regex",
+    "file": "e2e/testHelpers.js",
+    "pattern": "routeWebSocket\\('\\*\\*/realtime/v1/\\*\\*'"
+  },
+  {
+    "id": "ERR-011",
+    "title": "No duplicate graphify/ or graphifyy/ folders inside finance-tracker/",
+    "status": "FIXED",
+    "type": "forbid_paths",
+    "paths": ["graphify", "graphifyy", "src/graphify-out"]
+  },
+  {
+    "id": "ERR-013",
+    "title": "imageOptimizer passes proper context label to safeStorageGet",
+    "status": "FIXED",
+    "type": "forbid_regex",
+    "files": ["src/utils/imageOptimizer.js"],
+    "pattern": "safeStorageGet\\(IMAGE_OPTIMIZE_PREF_KEY,\\s*'false'\\)"
+  },
+  {
+    "id": "ERR-014",
+    "title": "Migration 021 allows custom categories in vault_notes",
+    "status": "FIXED",
+    "type": "require_regex",
+    "file": "supabase/migrations/021_vault_custom_categories.sql",
+    "pattern": "vault_notes_category_length_chk"
+  }
+]

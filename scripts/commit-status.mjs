@@ -1,8 +1,10 @@
 import { spawnSync } from 'child_process'
 
 const shouldPush = process.argv.includes('--push')
+const shouldWatch = process.argv.includes('--watch')
 
 const STEPS = [
+  { name: 'Error Feedback Registry Check', cmd: 'node', args: ['scripts/check-error-feedback.mjs'] },
   { name: 'Diff & Whitespace Check', cmd: 'git', args: ['diff', '--check'] },
   { name: 'Oxlint (Code Quality)', cmd: 'npm', args: ['run', 'lint'] },
   { name: 'Unit Tests (Vitest)', cmd: 'npm', args: ['test'] },
@@ -33,6 +35,10 @@ function detectWarnings(stepName, output) {
   const vulnMatch = text.match(/(\d+)\s+(moderate|low)\s+severity/i)
   if (vulnMatch) {
     warnings.push(`${vulnMatch[1]} ${vulnMatch[2]} advisory`)
+  }
+  const openFeedbackMatch = text.match(/(\d+)\s+open\s+warning/i)
+  if (openFeedbackMatch && Number(openFeedbackMatch[1]) > 0) {
+    warnings.push(`${openFeedbackMatch[1]} open error feedback item(s)`)
   }
   return warnings
 }
@@ -109,8 +115,13 @@ if (shouldPush) {
     process.exit(1)
   }
   console.log('✅ Push completed!\n' + pushOut)
-  console.log('\n🔎 Track live GitHub Actions CI status at:')
-  console.log('   https://github.com/Manoj384/Expenses/actions\n')
+  console.log('\n🔎 Checking live Supabase, GitHub Actions & Render status...')
+  const watchArgs = ['scripts/watch-deploy.mjs', ...(shouldWatch ? ['--watch'] : [])]
+  const watchRes = spawnSync('node', watchArgs, { stdio: 'inherit', shell: false })
+  if (watchRes.status !== 0) {
+    console.log('⚠️  Push succeeded, but one or more live deployment checks reported a failure.')
+    process.exitCode = watchRes.status ?? 1
+  }
 } else {
   console.log('  All checks passed! Safe to commit and push.\n')
 }

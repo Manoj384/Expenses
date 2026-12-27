@@ -6,6 +6,7 @@ import { DOCUMENT_TYPES, getDocumentTypeLabel } from '../utils/loanConstants'
 import { validateLoanDocumentFile, createLoanDocumentSignedUrl } from '../utils/loanDocumentsStorage'
 import { ATTACHMENT_ACCEPT_ATTR } from '../../../utils/fileFormats'
 import ProtectedDocumentDeleteModal from './ProtectedDocumentDeleteModal'
+import OptimizeImagesToggle from '../../../components/OptimizeImagesToggle'
 
 export function InterestHistoryPanel({ loan, history = [], onRecordRateChange, onDeleteHistory }) {
   const [newRate, setNewRate] = useState(String(loan?.interest_rate ?? ''))
@@ -56,6 +57,7 @@ export function InterestHistoryPanel({ loan, history = [], onRecordRateChange, o
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Updates future unlocked installments only. All historical paid/partial EMI rows remain preserved.
         </p>
+        <OptimizeImagesToggle />
         {error && (
           <div className="flex items-center gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
             <AlertCircle className="w-4 h-4 shrink-0" /> {error}
@@ -186,6 +188,7 @@ export function LoanDocumentsPanel({ loan, documents = [], onUploadDocument, onD
             </label>
           </div>
         </div>
+        <OptimizeImagesToggle />
         {error && (
           <div className="flex items-center gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
             <AlertCircle className="w-4 h-4 shrink-0" /> {error}

@@ -158,6 +158,15 @@ test.describe('Universal Notes & Multi-Format Files Vault', () => {
     // Reset to All Notes and test adding a custom category inside New Note / Upload
     await page.getByRole('button', { name: 'All Notes' }).click()
     await page.getByTestId('add-vault-note-btn').click()
+
+    // Verify optional image optimization toggle defaults to OFF and persists when enabled
+    const optToggle = page.getByTestId('optimize-images-toggle')
+    await expect(optToggle).not.toBeChecked()
+    await optToggle.check()
+    await expect(optToggle).toBeChecked()
+    expect(await page.evaluate(() => localStorage.getItem('ft_optimize_images_before_upload'))).toBe('true')
+    await optToggle.uncheck()
+
     await page.getByTestId('vault-note-title-input').fill('Health Insurance Policy')
     await page.getByTestId('vault-note-category-select').selectOption('__custom__')
     await page.getByTestId('vault-note-custom-category-input').fill('Medical')

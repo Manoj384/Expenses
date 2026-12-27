@@ -1,5 +1,6 @@
 import { supabase } from '../../../lib/supabaseClient'
 import { validateAttachmentFile, classifyFileKind, resolveSafeContentType } from '../../../utils/fileFormats'
+import { optimizeImageFile } from '../../../utils/imageOptimizer'
 
 const BUCKET = 'notes-vault'
 
@@ -107,35 +108,40 @@ export async function saveVaultNoteWithFiles({ userId, editNoteId = null, payloa
     savedNote = data
   }
 
+  const optimizationResults = []
   for (const file of files) {
     const check = validateAttachmentFile(file)
     if (!check.valid) throw new Error(`${file.name}: ${check.error}`)
 
-    const safeName = String(file.name || 'file')
+    const opt = await optimizeImageFile(file)
+    optimizationResults.push(opt)
+    const uploadFile = opt.file
+
+    const safeName = String(uploadFile.name || 'file')
       .replace(/[^a-zA-Z0-9._-]/g, '_')
       .slice(0, 100)
     const filePath = `${userId}/${savedNote.id}/${Date.now()}_${safeName}`
 
-    const { error: upErr } = await supabase.storage.from(BUCKET).upload(filePath, file, {
-      contentType: resolveSafeContentType(file),
+    const { error: upErr } = await supabase.storage.from(BUCKET).upload(filePath, uploadFile, {
+      contentType: resolveSafeContentType(uploadFile),
       upsert: false,
     })
-    if (upErr) throw new Error(upErr.message || `Failed to upload ${file.name}.`)
+    if (upErr) throw new Error(upErr.message || `Failed to upload ${uploadFile.name}.`)
 
     const { error: metaErr } = await supabase.from('vault_note_files').insert({
       note_id: savedNote.id,
       user_id: userId,
-      file_name: file.name,
+      file_name: uploadFile.name,
       file_path: filePath,
-      mime_type: resolveSafeContentType(file),
-      file_size: file.size,
-      file_kind: classifyFileKind(file.name, file.type),
+      mime_type: resolveSafeContentType(uploadFile),
+      file_size: uploadFile.size,
+      file_kind: classifyFileKind(uploadFile.name, uploadFile.type),
       is_protected: true,
     })
-    if (metaErr) handleError(metaErr, `Failed to record metadata for ${file.name}.`)
+    if (metaErr) handleError(metaErr, `Failed to record metadata for ${uploadFile.name}.`)
   }
 
-  return savedNote
+  return { note: savedNote, optimizationResults }
 }
 
 export async function deleteVaultNoteRecord({ userId, noteId }) {

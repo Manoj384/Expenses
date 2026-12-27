@@ -3,6 +3,7 @@ import { Plus, Trash2, Edit3, Eye, Link2, AlertCircle, X, UploadCloud, FileText,
 import { formatCurrency } from '../../../utils/formatCurrency'
 import { formatDate, today } from '../../../utils/dateUtils'
 import ConfirmDialog from '../../../components/ConfirmDialog'
+import OptimizeImagesToggle from '../../../components/OptimizeImagesToggle'
 import { LOAN_EXPENSE_CATEGORIES, EXPENSE_PAYMENT_SOURCES, getPaymentSourceLabel } from '../utils/loanConstants'
 import { calculateLoanExpenseSummary, roundMoney } from '../utils/loanCalculations'
 import { validateLoanDocumentFile, createLoanDocumentSignedUrl } from '../utils/loanDocumentsStorage'
@@ -582,6 +583,7 @@ export default function LoanExpensesTab({
                     <span className="text-indigo-600 dark:text-indigo-400 font-semibold shrink-0">Browse</span>
                   )}
                 </label>
+                <OptimizeImagesToggle className="pt-0.5" />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Saved in private storage &amp; protected in Documents — never auto-deleted when editing or removing this charge.
                 </p>

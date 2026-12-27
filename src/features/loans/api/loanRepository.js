@@ -1,6 +1,6 @@
 import { supabase } from '../../../lib/supabaseClient'
 import { logger } from '../../../utils/logger'
-import { uploadLoanDocumentFile, deleteLoanDocumentFile } from '../utils/loanDocumentsStorage'
+import { uploadLoanDocumentFileWithMeta, deleteLoanDocumentFile } from '../utils/loanDocumentsStorage'
 
 export const LOAN_COLUMNS =
   'id, user_id, loan_name, loan_type, lender_name, account_reference, sanctioned_amount, disbursed_amount, current_principal, interest_rate, interest_type, interest_method, tenure_months, payment_frequency, emi_amount, emi_manual_override, start_date, disbursement_date, emi_start_date, due_day, end_date, status, notes, archived_at, created_at, updated_at'
@@ -419,21 +419,21 @@ export async function uploadAndSaveProtectedLoanDocument({
   noteId = null,
   documentType = null,
 }) {
-  const filePath = await uploadLoanDocumentFile({ userId, loanId, file })
+  const { filePath, file: uploadedFile, optimization } = await uploadLoanDocumentFileWithMeta({ userId, loanId, file })
   const doc = await saveLoanDocumentRecord({
     userId,
     payload: {
       loan_id: loanId,
       ...(noteId ? { note_id: noteId } : {}),
       is_protected: true,
-      document_name: file.name,
+      document_name: uploadedFile.name,
       file_path: filePath,
-      document_type: documentType || (file.type.startsWith('image/') ? 'receipt' : 'other'),
-      mime_type: file.type,
-      file_size: file.size,
+      document_type: documentType || (uploadedFile.type.startsWith('image/') ? 'receipt' : 'other'),
+      mime_type: uploadedFile.type,
+      file_size: uploadedFile.size,
     },
   })
-  return { filePath, doc }
+  return { filePath, doc, optimization }
 }
 
 /**

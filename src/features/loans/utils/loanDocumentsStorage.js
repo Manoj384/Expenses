@@ -1,5 +1,6 @@
 import { supabase } from '../../../lib/supabaseClient'
 import { validateAttachmentFile, resolveSafeContentType } from '../../../utils/fileFormats'
+import { optimizeImageFile } from '../../../utils/imageOptimizer'
 
 const BUCKET = 'loan-documents'
 
@@ -7,21 +8,29 @@ export function validateLoanDocumentFile(file) {
   return validateAttachmentFile(file)
 }
 
-export async function uploadLoanDocumentFile({ userId, loanId, file }) {
+export async function uploadLoanDocumentFileWithMeta({ userId, loanId, file }) {
   const check = validateAttachmentFile(file)
   if (!check.valid) throw new Error(check.error)
   if (!userId || !loanId) throw new Error('Missing user or loan reference.')
 
-  const safeName = String(file.name || 'document')
+  const optimization = await optimizeImageFile(file)
+  const uploadFile = optimization.file
+
+  const safeName = String(uploadFile.name || 'document')
     .replace(/[^a-zA-Z0-9._-]/g, '_')
     .slice(0, 80)
   const filePath = `${userId}/${loanId}/${Date.now()}_${safeName}`
 
-  const { error } = await supabase.storage.from(BUCKET).upload(filePath, file, {
-    contentType: resolveSafeContentType(file),
+  const { error } = await supabase.storage.from(BUCKET).upload(filePath, uploadFile, {
+    contentType: resolveSafeContentType(uploadFile),
     upsert: false,
   })
   if (error) throw new Error(error.message || 'Failed to upload loan document.')
+  return { filePath, file: uploadFile, optimization }
+}
+
+export async function uploadLoanDocumentFile({ userId, loanId, file }) {
+  const { filePath } = await uploadLoanDocumentFileWithMeta({ userId, loanId, file })
   return filePath
 }
 
