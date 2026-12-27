@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "audit": "node e2e_master_audit.mjs",
+    "check:push": "node scripts/commit-status.mjs",
     "test:e2e": "playwright test",
     "test:e2e:rls": "playwright test e2e/rls-integration.spec.js",
     "test:e2e:ui": "playwright test --ui",

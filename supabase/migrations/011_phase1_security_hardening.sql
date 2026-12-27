@@ -37,28 +37,29 @@ CREATE POLICY "shared_groups_owner_delete"
   USING (auth.uid() = owner_id);
 
 -- EMC reference material remains public read-only. Personal documents and lab
--- runs are private to their authenticated owner.
-REVOKE ALL ON TABLE public.emc_documents FROM anon;
-REVOKE ALL ON TABLE public.emc_test_runs FROM anon;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.emc_documents TO authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.emc_test_runs TO authenticated;
+-- runs are private to their authenticated owner. Guarded with to_regclass()
+-- because `20261005_emc_suite_schema.sql` sorts after `011_*` on fresh databases.
+DO $$
+BEGIN
+  IF to_regclass('public.emc_documents') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON TABLE public.emc_documents FROM anon';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.emc_documents TO authenticated';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Read emc_documents" ON public.emc_documents';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Insert emc_documents" ON public.emc_documents';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Update emc_documents" ON public.emc_documents';
+    EXECUTE 'DROP POLICY IF EXISTS "emc_documents_owner_all" ON public.emc_documents';
+    EXECUTE 'CREATE POLICY "emc_documents_owner_all" ON public.emc_documents FOR ALL TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id)';
+  END IF;
 
-DROP POLICY IF EXISTS "Public Read emc_documents" ON public.emc_documents;
-DROP POLICY IF EXISTS "Public Insert emc_documents" ON public.emc_documents;
-DROP POLICY IF EXISTS "Public Update emc_documents" ON public.emc_documents;
-DROP POLICY IF EXISTS "Public Read emc_test_runs" ON public.emc_test_runs;
-DROP POLICY IF EXISTS "Public Insert emc_test_runs" ON public.emc_test_runs;
-DROP POLICY IF EXISTS "Public Update emc_test_runs" ON public.emc_test_runs;
-DROP POLICY IF EXISTS "Public Delete emc_test_runs" ON public.emc_test_runs;
-DROP POLICY IF EXISTS "emc_documents_owner_all" ON public.emc_documents;
-DROP POLICY IF EXISTS "emc_test_runs_owner_all" ON public.emc_test_runs;
-
-CREATE POLICY "emc_documents_owner_all"
-  ON public.emc_documents FOR ALL TO authenticated
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
-
-CREATE POLICY "emc_test_runs_owner_all"
-  ON public.emc_test_runs FOR ALL TO authenticated
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
+  IF to_regclass('public.emc_test_runs') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON TABLE public.emc_test_runs FROM anon';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.emc_test_runs TO authenticated';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Read emc_test_runs" ON public.emc_test_runs';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Insert emc_test_runs" ON public.emc_test_runs';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Update emc_test_runs" ON public.emc_test_runs';
+    EXECUTE 'DROP POLICY IF EXISTS "Public Delete emc_test_runs" ON public.emc_test_runs';
+    EXECUTE 'DROP POLICY IF EXISTS "emc_test_runs_owner_all" ON public.emc_test_runs';
+    EXECUTE 'CREATE POLICY "emc_test_runs_owner_all" ON public.emc_test_runs FOR ALL TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id)';
+  END IF;
+END;
+$$;

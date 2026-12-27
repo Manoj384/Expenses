@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "Running pre-push verification with live progress bar..."
+node scripts/commit-status.mjs

@@ -39,6 +39,13 @@ export async function injectMockAuthSession(page) {
     })
   })
 
+  // Prevent mock E2E tokens from connecting to live Supabase Realtime WebSockets (avoids MalformedJWT logs)
+  if (typeof page.routeWebSocket === 'function') {
+    await page.routeWebSocket('**/realtime/v1/**', (ws) => {
+      ws.close()
+    })
+  }
+
   await page.addInitScript((session) => {
     window.localStorage.setItem('sb-finance-auth-token', JSON.stringify(session))
     window.localStorage.setItem('ft_onboarding_complete_00000000-0000-0000-0000-000000000001', 'true')

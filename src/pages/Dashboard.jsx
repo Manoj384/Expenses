@@ -817,7 +817,7 @@ export default function Dashboard() {
                   </div>
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white">Loans Overview</h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       Active loan principal, monthly EMIs &amp; next installment due
                     </p>
                   </div>
@@ -833,9 +833,9 @@ export default function Dashboard() {
               </div>
 
               {loanTotals.count === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   No active loans tracked yet.{' '}
-                  <Link to="/loans" className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                  <Link to="/loans" className="font-semibold text-indigo-700 dark:text-indigo-400 hover:underline">
                     Add your first loan
                   </Link>{' '}
                   to monitor EMI schedules, fees, and prepayments here.
@@ -843,19 +843,19 @@ export default function Dashboard() {
               ) : (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 block">Active Loans</span>
+                    <span className="text-slate-600 dark:text-slate-400 block">Active Loans</span>
                     <span className="text-base font-bold text-slate-900 dark:text-white tabular-nums mt-0.5 block">{loanTotals.count}</span>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 block">Outstanding Principal</span>
+                    <span className="text-slate-600 dark:text-slate-400 block">Outstanding Principal</span>
                     <span className="text-base font-bold text-indigo-700 dark:text-indigo-400 tabular-nums mt-0.5 block">{formatCurrency(loanTotals.outstanding)}</span>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 block">Monthly EMI</span>
+                    <span className="text-slate-600 dark:text-slate-400 block">Monthly EMI</span>
                     <span className="text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums mt-0.5 block">{formatCurrency(loanTotals.monthlyEmi)}</span>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 block">Next EMI Due</span>
+                    <span className="text-slate-600 dark:text-slate-400 block">Next EMI Due</span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 block tabular-nums">
                       {loanTotals.nextEmi
                         ? `${formatDate(loanTotals.nextEmi.due_date)} · ${formatCurrency(loanTotals.nextEmi.emi_amount)}`
@@ -899,7 +899,7 @@ export default function Dashboard() {
                             className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
                               effectiveTrendMode === opt.id
                                 ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-2xs'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                             }`}
                           >
                             {opt.label}
