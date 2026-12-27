@@ -1478,8 +1478,8 @@ export default function Goals({ isEmbedded = false }) {
         isOpen={Boolean(deleteTarget)}
         title="Delete Goal?"
         message={`Are you sure you want to remove "${deleteTarget?.name}"? All associated progress and data will be removed.`}
-        confirmLabel="Delete Goal"
-        danger
+        confirmText="Delete Goal"
+        confirmVariant="danger"
         onConfirm={handleDeleteGoal}
         onCancel={() => setDeleteTarget(null)}
       />
@@ -1489,8 +1489,8 @@ export default function Goals({ isEmbedded = false }) {
         isOpen={Boolean(deleteContributionTarget)}
         title="Delete Contribution Entry?"
         message={`Are you sure you want to remove the ${formatCurrency(deleteContributionTarget?.contribution?.amount || 0)} contribution made on ${formatDate(deleteContributionTarget?.contribution?.date)}? Your goal's saved amount will be automatically adjusted.`}
-        confirmLabel="Delete Entry"
-        danger
+        confirmText="Delete Entry"
+        confirmVariant="danger"
         onConfirm={handleDeleteContribution}
         onCancel={() => setDeleteContributionTarget(null)}
       />

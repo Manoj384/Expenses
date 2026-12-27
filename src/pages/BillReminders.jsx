@@ -576,8 +576,8 @@ export default function BillReminders({ isEmbedded = false }) {
         isOpen={Boolean(deleteTarget)}
         title="Delete Recurring Bill?"
         message={`Are you sure you want to remove "${deleteTarget?.name}" from your recurring bills?`}
-        confirmLabel="Delete"
-        danger
+        confirmText="Delete"
+        confirmVariant="danger"
         onConfirm={handleDeleteBill}
         onCancel={() => setDeleteTarget(null)}
       />

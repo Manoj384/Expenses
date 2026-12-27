@@ -941,8 +941,8 @@ export default function SplitwiseModals({ state }) {
         isOpen={Boolean(deleteGroupTarget)}
         title="Delete Group?"
         message={`Are you sure you want to delete "${deleteGroupTarget?.name}"?`}
-        confirmLabel="Delete Group"
-        danger
+        confirmText="Delete Group"
+        confirmVariant="danger"
         onConfirm={handleDeleteGroup}
         onCancel={() => setDeleteGroupTarget(null)}
       />
@@ -951,8 +951,8 @@ export default function SplitwiseModals({ state }) {
         isOpen={Boolean(deleteFriendTarget)}
         title="Delete Friend?"
         message={`Remove "${deleteFriendTarget?.name}" from your Splitwise friends list? Historical expense records will be preserved.`}
-        confirmLabel="Delete Friend"
-        danger
+        confirmText="Delete Friend"
+        confirmVariant="danger"
         onConfirm={handleDeleteFriend}
         onCancel={() => setDeleteFriendTarget(null)}
       />
@@ -961,8 +961,8 @@ export default function SplitwiseModals({ state }) {
         isOpen={Boolean(deleteExpenseTarget)}
         title="Delete Expense?"
         message={`Remove "${deleteExpenseTarget?.title}" from group expenses?`}
-        confirmLabel="Delete"
-        danger
+        confirmText="Delete"
+        confirmVariant="danger"
         onConfirm={handleDeleteExpense}
         onCancel={() => setDeleteExpenseTarget(null)}
       />

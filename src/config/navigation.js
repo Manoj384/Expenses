@@ -1,6 +1,7 @@
 import {
   LayoutDashboard,
   ArrowLeftRight,
+  Landmark,
   CalendarCheck2,
   LineChart,
   BarChart2,
@@ -32,6 +33,16 @@ export const PRIMARY_NAVIGATION = [
     icon: ArrowLeftRight,
     showInMobile: true,
     aliases: ['/past-expenses', '/statements'],
+  },
+  {
+    id: 'loans',
+    to: '/loans',
+    label: 'Loan Management',
+    mobileLabel: 'Loans',
+    subtitle: 'Loans, EMIs, charges & prepayments',
+    icon: Landmark,
+    showInMobile: false,
+    aliases: [],
   },
   {
     id: 'planning',

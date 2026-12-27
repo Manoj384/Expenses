@@ -672,8 +672,8 @@ export default function NetWorth({ isEmbedded = false }) {
         isOpen={Boolean(deleteTarget)}
         title="Remove Asset?"
         message={`Are you sure you want to remove "${deleteTarget?.name}"?`}
-        confirmLabel="Remove"
-        danger
+        confirmText="Remove"
+        confirmVariant="danger"
         onConfirm={handleDeleteAsset}
         onCancel={() => setDeleteTarget(null)}
       />

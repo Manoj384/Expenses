@@ -24,6 +24,14 @@ describe('Supabase Migrations RLS Completeness', () => {
     'net_worth_custom_assets',
     'net_worth_history',
     'shared_splitwise_groups',
+    'loans',
+    'loan_installments',
+    'loan_payments',
+    'loan_expenses',
+    'loan_prepayments',
+    'loan_interest_history',
+    'loan_documents',
+    'loan_notes',
   ]
 
   it('enables ROW LEVEL SECURITY on every user-owned financial table', () => {
@@ -60,5 +68,55 @@ describe('Supabase Migrations RLS Completeness', () => {
     expect(mig017).toContain('GET DIAGNOSTICS v_txn_updated = ROW_COUNT;')
     expect(mig017).toContain('FOR UPDATE;')
     expect(mig017).toContain('SET search_path = public')
+  })
+
+  it('secures 018 loan management tables, private storage bucket, unique txn link index, and atomic RPCs', () => {
+    const mig018 = fs.readFileSync(path.join(migrationsDir, '018_loan_management.sql'), 'utf8')
+    for (const table of [
+      'loans',
+      'loan_installments',
+      'loan_payments',
+      'loan_expenses',
+      'loan_prepayments',
+      'loan_interest_history',
+      'loan_documents',
+    ]) {
+      expect(mig018).toContain(`CREATE POLICY "${table}_owner_all"`)
+    }
+    expect(mig018).toContain("'loan-documents'")
+    expect(mig018).toContain('public = false')
+    expect(mig018).toContain('idx_loan_expenses_unique_txn_id')
+    expect(mig018).toContain('idx_loan_payments_unique_ref')
+    for (const fnName of [
+      'record_loan_emi_payment',
+      'delete_loan_emi_payment',
+      'record_loan_prepayment',
+      'delete_loan_prepayment',
+      'record_loan_interest_change',
+      'delete_loan_record',
+    ]) {
+      expect(mig018).toContain(`CREATE OR REPLACE FUNCTION public.${fnName}`)
+      expect(new RegExp(`REVOKE ALL ON FUNCTION public\\.${fnName}\\([^)]*\\) FROM PUBLIC, anon`, 'i').test(mig018)).toBe(true)
+      expect(new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fnName}\\([^)]*\\) TO authenticated`, 'i').test(mig018)).toBe(true)
+    }
+    expect(mig018).toContain('FOR UPDATE')
+    expect(mig018).toContain('SET search_path = public')
+    expect(mig018).toContain("'Interest rate must be between 0%% and 100%%.'")
+  })
+
+  it('protects 019 loan notes and prevents accidental deletion of PDF/image attachments', () => {
+    const mig019 = fs.readFileSync(path.join(migrationsDir, '019_loan_notes_and_protected_docs.sql'), 'utf8')
+    expect(mig019).toContain('CREATE TABLE IF NOT EXISTS public.loan_notes')
+    expect(mig019).toContain('CREATE POLICY "loan_notes_owner_all"')
+    expect(mig019).toContain('rc.constraint_schema')
+    expect(mig019).not.toContain('rc.table_schema')
+    expect(mig019).toContain('ON DELETE RESTRICT')
+    expect(mig019).toContain('CREATE TRIGGER trg_protect_loan_documents')
+    expect(mig019).toContain('REVOKE DELETE ON public.loan_documents FROM authenticated, anon, PUBLIC;')
+    expect(mig019).toContain('CREATE OR REPLACE FUNCTION public.delete_protected_loan_document')
+    expect(mig019).toContain("<> 'DELETE'")
+    expect(mig019).toContain('REVOKE ALL ON FUNCTION public.delete_protected_loan_document(uuid, text) FROM PUBLIC, anon')
+    expect(mig019).toContain('GRANT EXECUTE ON FUNCTION public.delete_protected_loan_document(uuid, text) TO authenticated')
+    expect(mig019).toContain('protected PDF/image attachment(s)')
   })
 })

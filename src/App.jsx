@@ -17,6 +17,8 @@ const Login        = lazy(() => import('./pages/Login'))
 const Signup       = lazy(() => import('./pages/Signup'))
 const Dashboard    = lazy(() => import('./pages/Dashboard'))
 const Transactions = lazy(() => import('./pages/Transactions'))
+const LoanManagementPage = lazy(() => import('./pages/LoanManagementPage'))
+const LoanDetailsPage = lazy(() => import('./pages/LoanDetailsPage'))
 const PlanningPage = lazy(() => import('./pages/PlanningPage'))
 const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage'))
 const Reports      = lazy(() => import('./pages/Reports'))
@@ -64,6 +66,8 @@ function AppRoutes() {
         <Route path="/"                   element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/dashboard"          element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/transactions"       element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
+        <Route path="/loans"              element={<ProtectedRoute><LoanManagementPage /></ProtectedRoute>} />
+        <Route path="/loans/:loanId"      element={<ProtectedRoute><LoanDetailsPage /></ProtectedRoute>} />
         <Route path="/planning"           element={<ProtectedRoute><PlanningPage /></ProtectedRoute>} />
         <Route path="/investments"        element={<ProtectedRoute><InvestmentsPage /></ProtectedRoute>} />
         <Route path="/reports"            element={<ProtectedRoute><Reports /></ProtectedRoute>} />

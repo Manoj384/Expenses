@@ -897,7 +897,7 @@ export default function DebtDetailsModal({
       {/* Revert Repayment Confirmation */}
       <ConfirmDialog
         isOpen={Boolean(revertTarget)}
-        onClose={() => !revertingId && setRevertTarget(null)}
+        onCancel={() => !revertingId && setRevertTarget(null)}
         onConfirm={handleConfirmRevert}
         title="Revert Repayment Record?"
         message={
@@ -906,13 +906,13 @@ export default function DebtDetailsModal({
             : ''
         }
         confirmText={revertingId ? 'Reverting...' : 'Revert Payment'}
-        danger
+        confirmVariant="danger"
       />
 
       {/* Delete Debt Confirmation */}
       <ConfirmDialog
         isOpen={deleteDebtConfirmOpen}
-        onClose={() => !deletingDebt && setDeleteDebtConfirmOpen(false)}
+        onCancel={() => !deletingDebt && setDeleteDebtConfirmOpen(false)}
         onConfirm={async () => {
           if (deletingDebt) return
           setDeletingDebt(true)
@@ -930,7 +930,7 @@ export default function DebtDetailsModal({
         title={`Delete "${debt.name}"?`}
         message="This permanently removes the debt record, its repayment history, and any linked repayment transactions from your ledger so no orphan entries remain."
         confirmText={deletingDebt ? 'Deleting...' : 'Delete Debt'}
-        danger
+        confirmVariant="danger"
       />
     </>
   )

@@ -580,12 +580,12 @@ export default function DebtCard({
 
       <ConfirmDialog
         isOpen={deleteDialogOpen}
-        onClose={() => !deleting && setDeleteDialogOpen(false)}
+        onCancel={() => !deleting && setDeleteDialogOpen(false)}
         onConfirm={handleConfirmDelete}
         title={`Delete "${debt.name}"?`}
         message="This permanently removes the debt record, its repayment history, and any linked repayment transactions from your ledger so no orphan entries remain."
         confirmText={deleting ? 'Deleting...' : 'Delete Debt'}
-        danger
+        confirmVariant="danger"
       />
     </>
   )

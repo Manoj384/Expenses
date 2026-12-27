@@ -2217,8 +2217,8 @@ export default function SharedTripPage() {
         isOpen={Boolean(deleteExpenseTarget)}
         title="Delete Expense?"
         message={`Remove "${deleteExpenseTarget?.title}" from this shared trip ledger?`}
-        confirmLabel="Delete"
-        danger
+        confirmText="Delete"
+        confirmVariant="danger"
         onConfirm={handleDeleteExpense}
         onCancel={() => setDeleteExpenseTarget(null)}
       />
@@ -2228,8 +2228,8 @@ export default function SharedTripPage() {
         isOpen={showClearCacheModal}
         title="Clear Local Trip Cache"
         message="Are you sure you want to clear the locally cached trip ledger and pending offline sync changes on this device? (Cloud data remains intact)"
-        confirmLabel="Clear Cache"
-        danger
+        confirmText="Clear Cache"
+        confirmVariant="danger"
         onConfirm={handleClearCache}
         onCancel={() => setShowClearCacheModal(false)}
       />
