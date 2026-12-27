@@ -120,25 +120,43 @@ jobs:
   rls-integration-staging:
     name: Staging Supabase RLS Cross-User Isolation Suite
     needs: verify
-    if: ${{ secrets.STAGING_SUPABASE_URL != '' && secrets.SUPABASE_TEST_USER_A_EMAIL != '' && secrets.SUPABASE_TEST_USER_B_EMAIL != '' }}
     runs-on: ubuntu-latest
     steps:
+      - name: Check staging RLS secrets
+        id: check-staging
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_TEST_USER_A_EMAIL: ${{ secrets.SUPABASE_TEST_USER_A_EMAIL }}
+          SUPABASE_TEST_USER_B_EMAIL: ${{ secrets.SUPABASE_TEST_USER_B_EMAIL }}
+        run: |
+          if [ -n "$STAGING_SUPABASE_URL" ] && [ -n "$SUPABASE_TEST_USER_A_EMAIL" ] && [ -n "$SUPABASE_TEST_USER_B_EMAIL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping staging RLS suite (staging secrets not configured)."
+          fi
+
       - name: Checkout repository
+        if: steps.check-staging.outputs.enabled == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Node.js 20
+        if: steps.check-staging.outputs.enabled == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.check-staging.outputs.enabled == 'true'
         run: npm ci
 
       - name: Install Playwright Chromium
+        if: steps.check-staging.outputs.enabled == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Run Staging Cross-User RLS Isolation Tests
+        if: steps.check-staging.outputs.enabled == 'true'
         run: npm run test:e2e:rls -- --project="Desktop Chromium"
         env:
           SUPABASE_LOCAL_URL: ${{ secrets.STAGING_SUPABASE_URL }}
